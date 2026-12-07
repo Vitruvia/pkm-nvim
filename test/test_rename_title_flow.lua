@@ -35,7 +35,7 @@ local n = api.create('note', { title = 'Orig', by = 'claude', body = 'body.' })
 vim.cmd('edit ' .. vim.fn.fnameescape(n.path))
 local buf = vim.api.nvim_get_current_buf()
 
-local r = api.rename(n.path, 'Renamed Note')
+local r = api.rename(n.path, 'Renamed Note', { by = 'claude' })
 check("rename ok and marker preserved",
   r.ok and vim.fn.fnamemodify(r.path, ':t'):match('^%d+_note_ByClaude_Renamed_Note%.md$'),
   r.path)
@@ -62,7 +62,7 @@ print("\n== latent case: rename → genuine edit → plain :w is clean ==")
 local n2 = api.create('note', { title = 'Two', by = 'claude', body = 'b.' })
 vim.cmd('edit ' .. vim.fn.fnameescape(n2.path))
 local buf2 = vim.api.nvim_get_current_buf()
-local r2 = api.rename(n2.path, 'Two Renamed')
+local r2 = api.rename(n2.path, 'Two Renamed', { by = 'claude' })
 vim.api.nvim_buf_set_lines(buf2, -1, -1, false, { 'a genuine user edit' })
 check("buffer is modified after the edit", vim.bo[buf2].modified == true)
 local w2 = pcall(function() vim.api.nvim_buf_call(buf2, function() vim.cmd('write') end) end)

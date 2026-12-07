@@ -9,6 +9,10 @@ carried forward from version to version and consulted before any fix.*
 
 ### Status checkpoint (post-v1.83.1, 27/8/2026)
 
+- **Update 7/12/2026: current version v1.87.0** — two agents in one vault
+  (per-agent `by-<agent>` tag, the "own author only" guard on every API writer,
+  `annotate`/`cite_source` without a default agent, optional `model:`; see
+  [1.87.0]). Headless-verified, API-only (no interactive surface), tagged.
 - **Update 21/10/2026: current version v1.86.0** — the ferramentas-concursos
   user queue (journals newest first, tag panels that stay open, association-ranked
   tag suggestions; see [1.86.0]). Headless-verified; author smoke passed 21/10/2026, tagged.
@@ -98,6 +102,17 @@ two found while evaluating multi-vault support, along with the one below.)*
   (`vim.fn.tolower`, or a `\195`-sequence map like `utils.fold`'s, without the
   accent strip) inside `tags.normalize`, and route `citations.add_tag`'s own
   `lower()` through it. Touches every tag write — needs its own phase + tests.
+
+- **OPEN (found 7/12/2026, v1.87.0) — `transpose` to a consolidated note drops
+  the `By<Author>_` marker.** `notes.convert_file` with `target = 'note'` builds
+  the new filename from the title alone (`NNNN_<subtype>_<slug>`), keeping
+  `author:` but not the marker, so an agent's note transposed into a note/agg/bib
+  reads afterwards as human-written: `agent_authored` returns nil, the delete
+  guard refuses it and the v1.87.0 author guard no longer covers it. Pre-existing
+  (since the headless transpose, v1.18.0). Bounded since v1.87.0: only the note's
+  own author may transpose it. **Fix, when taken up:** carry `By<Author>_` into
+  the new stem the way `rename_note_at` does (`name_part:match('^(By%u%a*)_')`),
+  and stamp the `by-<agent>` tag if absent. Needs its own phase + a test.
 
 - **FIXED in v1.75.0 — `:PKMView rename` on a spaced view name (G1).** The cause
   was `pkm.args.parse` reading `opts.fargs`, which Neovim splits on whitespace
@@ -217,6 +232,103 @@ fired — is **fixed in v1.17.0**; see that entry.)*
     recompute is gone (cold first compute unchanged). The deeper O(N)→O(matched)
     lever (inverted tag index) stays deferred to Phase 3, gated on a fresh
     baseline. See ROADMAP § Views-panel open latency.
+
+---
+
+## [1.87.0] - 7/12/2026
+
+Two agents in one vault. The `ferramentas-concursos` consumer now runs Claude and
+Gemini (the Antigravity app, opened by the user) over the same vault
+(`02 - LLM-Claude`; G1 of its `PLANO-GEMINI-ESTUDO`, request filed in its
+`dev/doc/PEDIDOS-DEPENDENCIAS.md`). Each agent keeps its own notes, reads and
+cites the other's, may add a signed comment to them, and never rewrites,
+deletes, merges, renames or retypes them. Gemini's client runs no Claude Code
+hooks, so the rule had to live in `pkm.api`. *(MINOR: new behaviour and API
+options; no config change. **Breaking for API callers** — see Notes.)*
+
+### Added
+
+- **The "own author only" guard** — NEW `notes.author_guard(path, by, action)`
+  (+ `notes.agent_key`, `notes.authorship_tag`, `notes.is_authorship_tag`). A note
+  with a `By<Author>_` marker is changed only by a call whose `by` names that
+  agent (case-insensitive); another agent's `by`, or **no `by`**, returns
+  `ok = false` with an error naming the note's author and the caller, and writes
+  nothing. Guarded writers: `set_body` (both forms), `append_body`,
+  `insert_section` (either mode — an unsigned append to another agent's note is
+  refused too), `write_notes` / `write_notes_preview` (in `pkm.writes`' planning
+  step, so the batch stays all-or-nothing and a dry run reports the refusal),
+  `delete`, `merge` (survivor and absorbed), `rename`, `set_title`,
+  `set_source_meta`, `changetype`, `transpose`, `uncite` (the source note, whose
+  text loses the token), `tag` / `tag_note` with `remove` or `rename` (a batch
+  is refused whole), and `set_membership(…, 'remove')`. The functions that
+  lacked an options table gained one (`append_body`, `delete`, `rename`,
+  `set_title`, `changetype`, `uncite`, `tag`, `tag_note`, `set_membership`,
+  `write_notes_preview`); the rest take `by` in the one they had. Notes without
+  a marker (a human's) are untouched by the guard.
+- **`create(…, { model = '…' })`** records the writing model in a `model:`
+  frontmatter field (only on the headless `write_new_note` path). The schema
+  check (`check.lua`) does not reject unknown fields, and the field survives a
+  frontmatter re-save (it is emitted after the ordered keys); `yaml.lua` is
+  unchanged.
+
+### Changed
+
+- **Authorship tag per agent.** Both creation paths (`write_new_note` and the
+  interactive `create_new_note`) stamp `by-<agent>` in lower case — `by-claude`,
+  `by-gemini` — instead of always `by-claude`. Existing notes keep `by-claude`,
+  which is right for them (no migration). `query('tag:by-gemini')` lists one
+  agent's notes.
+- **`by` is validated at creation**: one word of letters (`^%a+$`). A name like
+  `gemini-2` made a `ByGemini-2_` marker that `agent_authored` reads as *no*
+  author — a note silently outside both guards — so it is refused now.
+- **Authorship tags are non-topical everywhere.** `related_unlinked`,
+  `unlinked_pairs`, `duplicates` and `merge`'s tag union skipped only
+  `by-claude`; they now skip any `by-<agent>`.
+- **`annotate` requires `by`** and signs with it; the `'Claude'` default is gone
+  (with two agents it would sign one agent's comment with the other's name).
+- **`cite_source` requires `source.by` when it must create the bib note**; the
+  `'claude'` default is gone. Finding an existing bib note needs no `by`; `''`
+  still makes an unmarked bib note.
+- **`cite`** (edge only) stays open toward any note, as requested.
+
+### Notes
+
+- **Breaking for API callers:** a write on an agent-authored note without `by`
+  now refuses — including Claude's own notes (`set_body(p, text)` with no opts,
+  `append_body`, `annotate` without `by`, …). Pass `by = 'claude'` on every
+  write. `set_body(p, text, { by = 'claude' })` takes the v1.85.0 *checked*
+  path (any opts table does): `last_updated_on` is stamped, no history by
+  default. The `pkm-notes` skill, `PKM_API.md` (§ *Two agents in one vault*),
+  `AGENT_PROTOCOL.md` § 7.6 and `CONVENTIONS.md` are updated; **re-run
+  `:PKMAgentProtocol install`** to refresh the installed skill copy.
+- **Not guarded, on purpose or as known limits:** graph maintenance reaches
+  another agent's note as an *edge* — `cite`/`uncite`/`rename`/`set_title`
+  update its `cites`/`cited_by` frontmatter, and `merge` re-points the citation
+  tokens in notes that cited the absorbed note (via the core `citations.cite` /
+  `uncite`, not the API). The vault-wide `rename_tag`, `run_action`, and the
+  interactive `:PKM*` commands (the human's) are not guarded. `by` is declared,
+  not authenticated; the consumer's before/after vault comparison covers the
+  rest.
+- `test/test_v1870_p1.lua` (61 checks): per-agent tag on both create paths,
+  `query('tag:by-gemini')`, the `by` validation, `model:` through a re-save and
+  the audit, every guarded writer refused by `gemini` and by no `by` with the
+  file byte-identical (sha) and passing with the author's `by` (any case),
+  `write_notes` and `tag` batches refused whole, tag-add and `cite` open,
+  `merge` refused when either note is another agent's, `annotate` without `by`
+  refused and signed `By Gemini:` with it, `cite_source` creating only with
+  `by`, and `by-gemini` not relating two notes. Twelve older tests now pass
+  `by = 'claude'` where they write Claude's notes (`test_v1850_p4` also checks
+  the opts-less `set_body` refusal and keeps the plain write on a human note).
+  Full headless suite **113/113**.
+- Real check in the test vault `00 - NotesTeste` through `pkm.api` and
+  `scripts/headless_init.lua` (`-l` form), 11/11: a `by='gemini'` note carries
+  `by-gemini` and is found by `query('tag:by-gemini')`; `set_body`, `delete`,
+  `merge` by gemini on a `ByClaude` note and `annotate` without `by` refused with
+  the file unchanged; Claude's `set_body`/`merge` with `by='claude'` and a
+  `By Gemini:` annotate passed. The disposable notes (0318–0320) were trashed
+  through the guard, each by its author.
+- luacheck is not installed in this environment; every changed file passed the
+  LuaJIT `loadfile` parse check.
 
 ---
 

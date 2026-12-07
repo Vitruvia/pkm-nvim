@@ -53,7 +53,7 @@ assert(api.cite(a.path, y.path).ok, 'A → Y')
 assert(api.cite(c.path, a.path).ok, 'C → A')
 
 print("== merge folds body and graph into the survivor, then trashes the absorbed ==")
-local r = api.merge(s.path, a.path)
+local r = api.merge(s.path, a.path, { by = 'claude' })
 check("merge returns ok", r.ok, vim.inspect(r))
 check("one inbound citer was redirected", r.redirected == 1, vim.inspect(r))
 check("the absorbed note is gone from the index", api.get(a.path) == nil)
@@ -85,7 +85,7 @@ print("== self-citation from the absorbed note is not carried in ==")
 local s2 = api.create('note', { title = 'Keeper', by = 'claude', body = 'keeper body.' })
 local a2 = api.create('note', { title = 'Dup two', by = 'claude', body = 'dup two body.' })
 assert(api.cite(a2.path, s2.path).ok, 'A2 → S2 (absorbed cites survivor)')
-local r2 = api.merge(s2.path, a2.path)
+local r2 = api.merge(s2.path, a2.path, { by = 'claude' })
 check("merge with a survivor-pointing absorbed note succeeds", r2.ok, vim.inspect(r2))
 check("the survivor does not end up citing itself",
   not has(edges(s2.path).cites, id_of(s2.number)), vim.inspect(edges(s2.path)))
@@ -94,10 +94,10 @@ print("== guards ==")
 local user = api.create('note', { title = 'User note', body = 'human wrote this, no by.' })  -- no by → human
 local claude_note = api.create('note', { title = 'Claude note', by = 'claude', body = 'mine.' })
 check("refuses to absorb a human-authored note",
-  not api.merge(claude_note.path, user.path).ok, 'should refuse absorbing a non-agent note')
+  not api.merge(claude_note.path, user.path, { by = 'claude' }).ok, 'should refuse absorbing a non-agent note')
 check("refuses to merge into a human-authored note",
-  not api.merge(user.path, claude_note.path).ok, 'should refuse merging into a non-agent note')
-check("refuses to merge a note into itself", not api.merge(s.path, s.path).ok)
+  not api.merge(user.path, claude_note.path, { by = 'claude' }).ok, 'should refuse merging into a non-agent note')
+check("refuses to merge a note into itself", not api.merge(s.path, s.path, { by = 'claude' }).ok)
 
 print("")
 if failures == 0 then

@@ -59,10 +59,34 @@ local function elsewhere(paths)
   return nil
 end
 
+--- The "own author only" guard for a write (v1.87.0): an error table when one
+--- of `paths` is another agent's note — or an agent's note and the call names
+--- no `by` — and nil when the write may proceed. Human notes (no `By<Author>_`
+--- marker) always pass; their rules are the caller's. See notes.author_guard.
+---@param paths (string|nil)[]
+---@param by any  the agent the call declares
+---@param action string  'rewrite', 'delete', 'rename', …
+---@return table|nil  { ok = false, error }
+local function authored_elsewhere(paths, by, action)
+  local notes = require('pkm.notes')
+  for _, p in ipairs(paths) do
+    if p then
+      local err = notes.author_guard(p, by, action)
+      if err then return { ok = false, error = err } end
+    end
+  end
+  return nil
+end
+
 -- Lower-case and strip common (Portuguese) accents, so a search for `afo` or
 -- `orcamentaria` still matches `AFO` and `orçamentária`. Lives in pkm.utils,
 -- shared with the tag picker's filter.
 local fold = require('pkm.utils').fold
+
+-- `by-<agent>` authorship tags are not topical; see notes.is_authorship_tag.
+local function is_authorship_tag(tag)
+  return require('pkm.notes').is_authorship_tag(tag)
+end
 
 -- Relevance of one index entry to a folded search needle, for ordering find /
 -- find_all results best-first instead of in the index's iteration order. Clear
@@ -201,10 +225,12 @@ end
 
 --- Create a consolidated note, headless and schema-correct — the safe creation
 --- path an assistant must use instead of hand-writing YAML. Wraps
---- `notes.write_new_note`; `by` stamps the authorship demarcation (§7), and
---- `body` populates the note so it is not born hollow.
+--- `notes.write_new_note`; `by` stamps the authorship demarcation (§7) — the
+--- `By<Author>_` marker, the `author` field and the `by-<agent>` tag — and
+--- `body` populates the note so it is not born hollow. `model` (optional) records
+--- the model that wrote it in a `model:` frontmatter field.
 ---@param note_type string  "note" | "agg" | "bib"
----@param opts table|nil  { title?, by?, tags?, body?, source_author?, source_type? }
+---@param opts table|nil  { title?, by?, model?, tags?, body?, source_author?, source_type? }
 ---@return table  { ok, path?, number?, filename?, title?, tags?, author?, error? }
 function M.create(note_type, opts)
   local path, err, meta = require('pkm.notes').write_new_note(note_type, opts)
@@ -221,11 +247,17 @@ function M.create(note_type, opts)
 end
 
 --- Delete a note on an agent's behalf, through the guard: refuses any note that
---- carries no `By<Author>` filename marker, and trashes rather than hard-deletes.
+--- carries no `By<Author>` filename marker, refuses another agent's note (the
+--- call's `opts.by` must name the note's author, v1.87.0), and trashes rather
+--- than hard-deletes.
 ---@param path string
+---@param opts table|nil  { by: string }  required for any agent-authored note
 ---@return table  { ok, author?, trashed?, error? }
-function M.delete(path)
-  local ok, res = require('pkm.notes').agent_delete(vim.fn.fnamemodify(path, ':p'))
+function M.delete(path, opts)
+  path = vim.fn.fnamemodify(path, ':p')
+  local refused = authored_elsewhere({ path }, (opts or {}).by, 'delete')
+  if refused then return refused end
+  local ok, res = require('pkm.notes').agent_delete(path)
   if not ok then return { ok = false, error = res } end
   return { ok = true, author = res, trashed = true }
 end
@@ -248,12 +280,17 @@ end
 --- `dry_run` (return the diff, write nothing), `by` (the author recorded),
 --- `history` (default false here; true records a `.pkm-history` entry), and
 --- `last_updated_on` is stamped. Without `opts`, the plain write as before.
+---
+--- An agent-authored note (`By<Author>_`) is rewritten only by its own author
+--- (v1.87.0): pass `opts.by` naming that agent — `set_body(p, text, { by =
+--- 'claude' })` — or the call refuses. A human note needs no `by`.
 ---@param path string
 ---@param content string|string[]
----@param opts table|nil  { expected_sha?, dry_run?, by?, history?, timeout? }
+---@param opts table|nil  { by?, expected_sha?, dry_run?, history?, timeout? }
 ---@return table  { ok, error? } — with opts: { ok, dry_run, changed, diff, sha_before, sha_after?, history?, error? }
 function M.set_body(path, content, opts)
   if type(opts) == 'table' then
+    -- pkm.writes runs the same author guard over its entries (notes.author_guard).
     local r = require('pkm.writes').apply(
       { { path = path, body = content, expected_sha = opts.expected_sha } },
       { dry_run = opts.dry_run, by = opts.by, history = opts.history == true, timeout = opts.timeout })
@@ -263,6 +300,8 @@ function M.set_body(path, content, opts)
              error = r.error }
   end
   path = vim.fn.fnamemodify(path, ':p')
+  local refused = authored_elsewhere({ path }, nil, 'rewrite')
+  if refused then return refused end
   local blocked = elsewhere({ path })
   if blocked then return blocked end
   local ok, err = require('pkm.notes').write_body(path, content, { mode = 'replace' })
@@ -270,12 +309,17 @@ function M.set_body(path, content, opts)
   return { ok = true }
 end
 
---- Append to a note's body, under the same rules as `set_body`.
+--- Append to a note's body, under the same rules as `set_body`. On an agent's
+--- note only that agent appends (`opts.by`); another agent adds a signed block
+--- with `annotate` instead (v1.87.0).
 ---@param path string
 ---@param content string|string[]
+---@param opts table|nil  { by? }  required for an agent-authored note
 ---@return table  { ok, error? }
-function M.append_body(path, content)
+function M.append_body(path, content, opts)
   path = vim.fn.fnamemodify(path, ':p')
+  local refused = authored_elsewhere({ path }, (opts or {}).by, 'append to')
+  if refused then return refused end
   local blocked = elsewhere({ path })
   if blocked then return blocked end
   local ok, err = require('pkm.notes').write_body(path, content, { mode = 'append' })
@@ -292,10 +336,13 @@ end
 --- failure writes nothing; a failure mid-write restores what was written.
 --- Each write keeps the frontmatter, reconciles the citation graph, stamps
 --- `last_updated_on`, invalidates the index and reloads open buffers; the batch
---- is recorded (author, previous text) in `<root>/.pkm-history/`.
+--- is recorded (author, previous text) in `<root>/.pkm-history/`. An
+--- agent-authored note in the batch passes only when `opts.by` names its author
+--- (v1.87.0); otherwise the whole batch is refused before any write.
 ---@param entries table[]  { path, body? | content?, expected_sha? } — body = the
 ---                        prose after the frontmatter; content = the whole file
----@param opts table|nil   { dry_run?, by? ('claude'), history? (true), timeout? }
+---@param opts table|nil   { dry_run?, by? ('claude' in the history of a human
+---                        note; required for an agent's note), history? (true), timeout? }
 ---@return table  { ok, dry_run, by, written, unchanged, notes = [{ path, changed,
 ---                diff, sha_before, sha_after?, error? }], history?, rolled_back?, error? }
 function M.write_notes(entries, opts)
@@ -303,11 +350,14 @@ function M.write_notes(entries, opts)
 end
 
 --- What `write_notes` would do — the per-note diff, `changed` and `sha_before`,
---- after the same checks — touching nothing (the `tag_preview` twin).
+--- after the same checks — touching nothing (the `tag_preview` twin). Pass the
+--- same `opts.by` the write will carry, so the preview applies the same author
+--- guard (without it, an agent's note previews as refused).
 ---@param entries table[]
+---@param opts table|nil  { by? }
 ---@return table  the `write_notes` result with `dry_run = true`
-function M.write_notes_preview(entries)
-  return require('pkm.writes').apply(entries, { dry_run = true })
+function M.write_notes_preview(entries, opts)
+  return require('pkm.writes').apply(entries, { dry_run = true, by = (opts or {}).by })
 end
 
 --- The sha256 of a note file's bytes, exactly as on disk — the `expected_sha`
@@ -321,17 +371,23 @@ end
 --- Write into a *named section* of a note — placement-aware. The section is
 --- found by its heading text; `opts.mode` is `'append'` (default, add at the
 --- section's end) or `'replace'` (swap its body, keeping the heading).
---- Frontmatter preserved, graph reconciled.
+--- Frontmatter preserved, graph reconciled. On an agent-authored note only its
+--- author writes here, in either mode (`opts.by`); another agent adds a signed
+--- block with `annotate(…, { heading = … })` instead (v1.87.0).
 ---@param path string
 ---@param heading string  the heading text, without the leading #'s
 ---@param content string|string[]
----@param opts table|nil  { mode?: 'append'|'replace' }
+---@param opts table|nil  { mode?: 'append'|'replace', by? }
 ---@return table  { ok, error? }
 function M.insert_section(path, heading, content, opts)
   path = vim.fn.fnamemodify(path, ':p')
+  opts = opts or {}
+  local refused = authored_elsewhere({ path }, opts.by,
+    opts.mode == 'replace' and 'rewrite a section of' or 'append to')
+  if refused then return refused end
   local blocked = elsewhere({ path })
   if blocked then return blocked end
-  local ok, err = require('pkm.notes').write_section(path, heading, content, opts or {})
+  local ok, err = require('pkm.notes').write_section(path, heading, content, opts)
   if not ok then return { ok = false, error = err } end
   return { ok = true }
 end
@@ -339,13 +395,16 @@ end
 --- Rename a note, keeping a consolidated note's number and type prefix and
 --- sanitising the human name for you, then propagate the rename through every
 --- citation. `new_name` is the *human* part only. Headless twin of :PKMNote
---- rename.
+--- rename. An agent's note is renamed only by its author (`opts.by`, v1.87.0).
 ---@param ref string  path or citation reference
 ---@param new_name string
+---@param opts table|nil  { by? }  required for an agent-authored note
 ---@return table  { ok, path?, filename?, title?, error? }
-function M.rename(ref, new_name)
+function M.rename(ref, new_name, opts)
   local path = to_path(ref)
   if not path then return { ok = false, error = 'note not found: ' .. tostring(ref) } end
+  local refused = authored_elsewhere({ path }, (opts or {}).by, 'rename')
+  if refused then return refused end
   local new_path, err, meta = require('pkm.notes').rename_note_at(path, new_name)
   if not new_path then return { ok = false, error = err } end
   return { ok = true, path = new_path, filename = meta.filename, title = meta.title }
@@ -354,13 +413,17 @@ end
 --- Set a note's frontmatter title on disk — the post-hoc, persisting twin of
 --- :PKMNote settitle (which is buffer-only). Keeps any open buffer in step and
 --- propagates the new title to every note that cites this one, so correcting a
---- title no longer needs an uncite → delete → recreate cycle.
+--- title no longer needs an uncite → delete → recreate cycle. An agent's note
+--- is retitled only by its author (`opts.by`, v1.87.0).
 ---@param ref string  path or citation reference
 ---@param title string  Taken verbatim (may be empty)
+---@param opts table|nil  { by? }  required for an agent-authored note
 ---@return table  { ok, error? }
-function M.set_title(ref, title)
+function M.set_title(ref, title, opts)
   local path = to_path(ref)
   if not path then return { ok = false, error = 'note not found: ' .. tostring(ref) } end
+  local refused = authored_elsewhere({ path }, (opts or {}).by, 'retitle')
+  if refused then return refused end
   local ok, err = require('pkm.notes').set_title_at(path, title)
   if not ok then return { ok = false, error = err } end
   return { ok = true }
@@ -368,27 +431,34 @@ end
 
 --- Set a bib note's source metadata (source_author / source_type) on disk.
 --- Only the keys present in `opts` are written. Like set_title, correcting these
---- after creation no longer forces recreating the note.
+--- after creation no longer forces recreating the note. On an agent's note,
+--- `opts.by` must name its author (v1.87.0).
 ---@param ref string  path or citation reference
----@param opts table  { author?=string, type?=string }
+---@param opts table  { author?=string, type?=string, by? }
 ---@return table  { ok, error? }
 function M.set_source_meta(ref, opts)
   local path = to_path(ref)
   if not path then return { ok = false, error = 'note not found: ' .. tostring(ref) } end
-  local ok, err = require('pkm.notes').set_source_meta_at(path, opts or {})
+  opts = opts or {}
+  local refused = authored_elsewhere({ path }, opts.by, 'change the source metadata of')
+  if refused then return refused end
+  local ok, err = require('pkm.notes').set_source_meta_at(path, { author = opts.author, type = opts.type })
   if not ok then return { ok = false, error = err } end
   return { ok = true }
 end
 
 --- Change a consolidated note's type (note/agg/bib): renames the file to the new
 --- type prefix and propagates through citations. Headless twin of :PKMNote
---- changetype.
+--- changetype. An agent's note is retyped only by its author (`opts.by`, v1.87.0).
 ---@param ref string  path or citation reference
 ---@param new_type string  "note" | "agg" | "bib"
+---@param opts table|nil  { by? }  required for an agent-authored note
 ---@return table  { ok, path?, filename?, type?, title?, error? }
-function M.changetype(ref, new_type)
+function M.changetype(ref, new_type, opts)
   local path = to_path(ref)
   if not path then return { ok = false, error = 'note not found: ' .. tostring(ref) } end
+  local refused = authored_elsewhere({ path }, (opts or {}).by, 'change the type of')
+  if refused then return refused end
   local new_path, err, meta = require('pkm.notes').changetype_file(path, new_type)
   if not new_path then return { ok = false, error = err } end
   return { ok = true, path = new_path, filename = meta.filename, type = meta.type, title = meta.title }
@@ -399,15 +469,18 @@ end
 --- transpose (any folder → any other). The original is deleted unless
 --- `opts.keep_original` is set. For `target = 'note'`, `opts.subtype` picks
 --- note/agg/bib and `opts.title` names it. Headless twin of :PKMNote
---- promote / transpose.
+--- promote / transpose. An agent's note is moved only by its author
+--- (`opts.by`, v1.87.0).
 ---@param ref string  path or citation reference
 ---@param target string  "note" | "journal" | "scratchpad"
----@param opts table|nil  { subtype?, title?, keep_original? }
+---@param opts table|nil  { subtype?, title?, keep_original?, by? }
 ---@return table  { ok, path?, filename?, type?, title?, original_deleted?, error? }
 function M.transpose(ref, target, opts)
   local path = to_path(ref)
   if not path then return { ok = false, error = 'note not found: ' .. tostring(ref) } end
   opts = opts or {}
+  local refused = authored_elsewhere({ path }, opts.by, 'transpose')
+  if refused then return refused end
   local new_path, err, meta = require('pkm.notes').convert_file(path, target, {
     subtype        = opts.subtype,
     title          = opts.title,
@@ -428,14 +501,17 @@ end
 --- is **not** the assistant's own. The `By <Author>: ` marker is applied for you
 --- and the block lands at a boundary (the end of `opts.heading`'s section, or the
 --- note's end), never inline. For your own notes, set_body/append_body/
---- insert_section write freely; this is for a *user's* note.
+--- insert_section write freely; this is for a *user's* note, or **another
+--- agent's** — the only way to add to one (v1.87.0).
 ---
---- Authorisation is the caller's, not this function's: the protocol requires the
---- user's permission for that specific act (`doc/AGENT_PROTOCOL.md` §§ 5.3, 7).
---- This supplies the mechanism and the attribution marker, not the permission.
+--- `opts.by` is **required** (v1.87.0) and signs the block; there is no default
+--- signer. Authorisation is the caller's, not this function's: the protocol
+--- requires the user's permission to write into a *user's* note
+--- (`doc/AGENT_PROTOCOL.md` §§ 5.3, 7). This supplies the mechanism and the
+--- attribution marker, not the permission.
 ---@param ref string  path or citation reference
 ---@param content string|string[]
----@param opts table|nil  { heading?, by? }
+---@param opts table  { by: string, heading? }
 ---@return table  { ok, error? }
 function M.annotate(ref, content, opts)
   local path = to_path(ref)
@@ -452,18 +528,24 @@ end
 --- gains the absorbed note's outbound cites via the copied body), union its topical
 --- tags, and trash it. The graph is redirected before the trash, so nothing dangles.
 --- Both notes must be assistant-authored — the survivor's body is rewritten and the
---- absorbed note deleted. The act on `unlinked_pairs`/`duplicates` findings.
+--- absorbed note deleted — and, since v1.87.0, both by the agent the call names
+--- in `opts.by`. The act on `unlinked_pairs`/`duplicates` findings.
 ---@param survivor_ref string  the note that remains (path or citation reference)
 ---@param absorbed_ref string  the note folded in and trashed
----@param opts table|nil  { heading?: string }  place the absorbed body under a heading
+---@param opts table|nil  { by?, heading?: string }  `by` is required (both notes
+---                       are agent-authored); `heading` places the absorbed body
 ---@return table  { ok, survivor?, redirected?, absorbed_title?, error? }
 function M.merge(survivor_ref, absorbed_ref, opts)
   local survivor = to_path(survivor_ref)
   if not survivor then return { ok = false, error = 'survivor not found: ' .. tostring(survivor_ref) } end
   local absorbed = to_path(absorbed_ref)
   if not absorbed then return { ok = false, error = 'absorbed not found: ' .. tostring(absorbed_ref) } end
+  opts = opts or {}
+  local refused = authored_elsewhere({ survivor }, opts.by, 'merge into')
+    or authored_elsewhere({ absorbed }, opts.by, 'merge away')
+  if refused then return refused end
 
-  local path, err, meta = require('pkm.notes').merge_notes(survivor, absorbed, opts or {})
+  local path, err, meta = require('pkm.notes').merge_notes(survivor, absorbed, opts)
   if not path then return { ok = false, error = err } end
   return {
     ok             = true,
@@ -492,13 +574,19 @@ function M.cite(source, target_ref)
   return { ok = true }
 end
 
---- Remove every citation from `source` to the note named by `target_ref`.
+--- Remove every citation from `source` to the note named by `target_ref`. The
+--- tokens come out of `source`'s text, so an agent's note is uncited only by its
+--- author (`opts.by`, v1.87.0); the target side (its `cited_by`) is graph, not
+--- text, and needs no `by`.
 ---@param source string
 ---@param target_ref string
+---@param opts table|nil  { by? }  required when `source` is agent-authored
 ---@return table  { ok, removed?, error? }
-function M.uncite(source, target_ref)
+function M.uncite(source, target_ref, opts)
   local src = to_path(source)
   if not src then return { ok = false, error = 'source note not found: ' .. tostring(source) } end
+  local refused = authored_elsewhere({ src }, (opts or {}).by, 'remove citations from')
+  if refused then return refused end
   local blocked = elsewhere({ src, to_path(target_ref) })
   if blocked then return blocked end
   local ok, removed, err = require('pkm.citations').uncite(src, target_ref)
@@ -536,8 +624,10 @@ end
 ---   - `source.bibtex`  the BibTeX entry, placed at the top of a *newly created*
 ---                      bib note (`doc/CONVENTIONS.md` § Assistant-Authored Notes).
 ---   - `source.notes`   an optional summary / part-notes, added below the bibtex.
----   - `source.by`      authorship for a created bib note (default `'claude'`);
----                      pass `''` for an unmarked, citation-only bib note.
+---   - `source.by`      authorship for a created bib note — **required** when the
+---                      call has to create one (v1.87.0; there is no default
+---                      agent); pass `''` for an unmarked, citation-only bib
+---                      note. Finding an existing bib note needs no `by`.
 ---   - `source.source_author` / `source.source_type`  provenance frontmatter.
 ---   - `source.create`  set false to error rather than create when none is found.
 ---
@@ -595,6 +685,10 @@ function M.cite_source(citing_ref, source, opts)
     if source.create == false then
       return { ok = false, error = 'no bib note matches "' .. source.title .. '"; creation disabled' }
     end
+    if source.by == nil then
+      return { ok = false, error = 'no bib note matches "' .. source.title .. '", and creating '
+        .. "one needs source.by = '<agent>' (who authors it; '' for an unmarked bib note)" }
+    end
     local body = {}
     if type(source.bibtex) == 'string' and source.bibtex ~= '' then
       vim.list_extend(body, vim.split(source.bibtex, '\n', { plain = true }))
@@ -605,7 +699,7 @@ function M.cite_source(citing_ref, source, opts)
     end
     local path, err = require('pkm.notes').write_new_note('bib', {
       title         = source.title,
-      by            = (source.by ~= nil) and source.by or 'claude',
+      by            = source.by,
       body          = body,
       source_author = source.source_author,
       source_type   = source.source_type,
@@ -661,11 +755,34 @@ end
 -- SECTION: Tags
 -- =============================================================================
 
---- Apply a tag operation set to a list of notes, writing to disk.
+-- Whether a tag operation set takes a tag OFF a note — a `remove`, or a
+-- `rename` (which drops the old name). Adding is open to any agent; taking away
+-- is the author's (v1.87.0).
+local function strips_tags(ops)
+  ops = ops or {}
+  return (type(ops.remove) == 'table' and next(ops.remove) ~= nil)
+      or (type(ops.remove) == 'string' and ops.remove ~= '')
+      or (type(ops.rename) == 'table' and next(ops.rename) ~= nil)
+end
+
+--- Apply a tag operation set to a list of notes, writing to disk. Adding a tag
+--- to any note is open; a `remove` or `rename` that touches an agent-authored
+--- note passes only when `opts.by` names its author, and then refuses the whole
+--- batch before any write (v1.87.0).
 ---@param paths string[]
 ---@param ops table  { add?, remove?, rename? }
----@return table  { ok, applied, errors }
-function M.tag(paths, ops)
+---@param opts table|nil  { by? }
+---@return table  { ok, applied, errors, error? }
+function M.tag(paths, ops, opts)
+  if strips_tags(ops) then
+    local abs = {}
+    for i, p in ipairs(paths or {}) do abs[i] = vim.fn.fnamemodify(p, ':p') end
+    local refused = authored_elsewhere(abs, (opts or {}).by, 'remove tags from')
+    if refused then
+      refused.applied, refused.errors = 0, 0
+      return refused
+    end
+  end
   local applied, errors = require('pkm.tags').apply(paths, ops)
   return { ok = errors == 0, applied = applied, errors = errors }
 end
@@ -679,12 +796,18 @@ function M.tag_preview(paths, ops)
 end
 
 --- Apply a tag operation to one named note, refusing to run behind an unsaved
---- buffer and keeping an open buffer in step.
+--- buffer and keeping an open buffer in step. As with `tag`, removing or
+--- renaming a tag on an agent's note needs `opts.by` naming its author.
 ---@param path string
 ---@param ops table
+---@param opts table|nil  { by? }
 ---@return table  { ok, error? }
-function M.tag_note(path, ops)
+function M.tag_note(path, ops, opts)
   path = vim.fn.fnamemodify(path, ':p')
+  if strips_tags(ops) then
+    local refused = authored_elsewhere({ path }, (opts or {}).by, 'remove tags from')
+    if refused then return refused end
+  end
   local blocked = elsewhere({ path })
   if blocked then return blocked end
   local ok, err = require('pkm.tags').write_note_tags(path, ops)
@@ -1016,13 +1139,20 @@ end
 --- Add or remove a note from a named view by writing the tags that define it.
 --- Only works when the view is a pure tag condition satisfiable exactly one way;
 --- returns an error (never a prompt) when the view is ambiguous or non-tag.
+--- Taking an agent's note OUT of a view strips its tags, so `kind = 'remove'`
+--- on one needs `opts.by` naming its author (v1.87.0); adding is open.
 ---@param path string
 ---@param view_name string
 ---@param kind string  "add" | "remove"
+---@param opts table|nil  { by? }
 ---@return table  { ok, error? }
-function M.set_membership(path, view_name, kind)
-  local ok, err = require('pkm.views').set_membership(
-    vim.fn.fnamemodify(path, ':p'), view_name, kind)
+function M.set_membership(path, view_name, kind, opts)
+  path = vim.fn.fnamemodify(path, ':p')
+  if kind == 'remove' then
+    local refused = authored_elsewhere({ path }, (opts or {}).by, 'remove from a view')
+    if refused then return refused end
+  end
+  local ok, err = require('pkm.views').set_membership(path, view_name, kind)
   if not ok then return { ok = false, error = err } end
   return { ok = true }
 end
@@ -1374,8 +1504,8 @@ function M.related_unlinked(ref, opts)
   for _, t in ipairs(focus.tags or {}) do ftags[t] = true end
   local fterms = title_terms(focus.title)
 
-  -- A tag only counts toward relatedness if it is *topical*. The `by-claude`
-  -- authorship tag rides every assistant note, and any tag on almost the whole
+  -- A tag only counts toward relatedness if it is *topical*. A `by-<agent>`
+  -- authorship tag rides every agent's note, and any tag on almost the whole
   -- vault is glue, not subject — either would make every note "related" to every
   -- other. Compute each tag's document frequency once and drop the ubiquitous.
   local entries = index.get_all()
@@ -1384,7 +1514,7 @@ function M.related_unlinked(ref, opts)
     for _, t in ipairs(e.tags or {}) do df[t] = (df[t] or 0) + 1 end
   end
   local function topical(tag)
-    if tag == 'by-claude' then return false end
+    if is_authorship_tag(tag) then return false end
     if n >= 5 and df[tag] and df[tag] > 0.8 * n then return false end
     return true
   end
@@ -1488,7 +1618,7 @@ function M.unlinked_pairs(opts)
     for _, t in ipairs(e.tags or {}) do df[t] = (df[t] or 0) + 1 end
   end
   local function topical(tag)
-    if tag == 'by-claude' then return false end
+    if is_authorship_tag(tag) then return false end
     if n >= 5 and df[tag] and df[tag] > 0.8 * n then return false end
     return true
   end
@@ -1684,7 +1814,7 @@ end
 ---
 --- Similarity is a weighted blend of three Jaccard overlaps — **body** words (0.5,
 --- the truest signal: two notes with the same body are duplicates), **title** terms
---- (0.3), and **tags** (0.2, the `by-claude` marker ignored) — over every pair of
+--- (0.3), and **tags** (0.2, `by-<agent>` markers ignored) — over every pair of
 --- *substantive* `note`/`agg` notes (bodies compared from the index, so no file
 --- reads). All pairs are compared, so a pure body copy under a different title is
 --- still caught; the cost is quadratic in the substantive-note count — a deliberate
@@ -1706,7 +1836,7 @@ function M.duplicates(opts)
       for _ in pairs(bw) do wc = wc + 1 end
       if wc >= 5 then                    -- enough content to compare meaningfully
         local tags = {}
-        for _, t in ipairs(e.tags or {}) do if t ~= 'by-claude' then tags[t] = true end end
+        for _, t in ipairs(e.tags or {}) do if not is_authorship_tag(t) then tags[t] = true end end
         items[#items + 1] = {
           path = e.path, title = e.title, note_type = e.note_type,
           tt = title_terms(e.title), tags = tags, bw = bw,

@@ -40,7 +40,7 @@ print("== set_title on a note that is not open writes disk ==")
 local n = api.create('note', { title = 'Old Title', by = 'claude' })
 check("note created", n.ok, vim.inspect(n))
 check("disk title is the created one", fm_of(n.path).title == 'Old Title')
-local r = api.set_title(n.path, 'Fresh Title')
+local r = api.set_title(n.path, 'Fresh Title', { by = 'claude' })
 check("api.set_title returned ok", r.ok, vim.inspect(r))
 check("disk title is now the new one", fm_of(n.path).title == 'Fresh Title',
   vim.inspect(fm_of(n.path).title))
@@ -56,7 +56,7 @@ check("citing note cached the old title",
     and before.cites.notes[1].title == 'Cited Note',
   vim.inspect(before.cites))
 
-local r2 = api.set_title(target.path, 'Retitled Note')
+local r2 = api.set_title(target.path, 'Retitled Note', { by = 'claude' })
 check("api.set_title (cited) ok", r2.ok, vim.inspect(r2))
 local after = fm_of(citing.path)
 check("the citing note's cached title was propagated",
@@ -69,7 +69,7 @@ local m = api.create('note', { title = 'Buffered', by = 'claude' })
 vim.cmd('edit ' .. vim.fn.fnameescape(m.path))
 local buf = vim.api.nvim_get_current_buf()
 check("buffer open and unmodified before set_title", vim.bo[buf].modified == false)
-local r3 = api.set_title(m.path, 'Buffered New')
+local r3 = api.set_title(m.path, 'Buffered New', { by = 'claude' })
 check("api.set_title (buffered) ok", r3.ok, vim.inspect(r3))
 local buf_fm = yaml.parse_frontmatter(buf_lines(buf))
 check("the new title reached the BUFFER",
@@ -84,7 +84,7 @@ vim.cmd('checktime ' .. buf)
 check("checktime finds no phantom external change", fired == false)
 
 print("\n== set_title is idempotent and validates the ref ==")
-local r4 = api.set_title(m.path, 'Buffered New')  -- same value
+local r4 = api.set_title(m.path, 'Buffered New', { by = 'claude' })  -- same value
 check("setting the same title is a no-op success", r4.ok, vim.inspect(r4))
 local r5 = api.set_title('note-9999', 'nope')
 check("a bad ref is a clean failure", r5.ok == false and r5.error ~= nil, vim.inspect(r5))
@@ -92,14 +92,14 @@ check("a bad ref is a clean failure", r5.ok == false and r5.error ~= nil, vim.in
 print("\n== set_source_meta on a bib note ==")
 local bib = api.create('bib', { title = 'A Source', by = 'claude' })
 check("bib note created", bib.ok, vim.inspect(bib))
-local s = api.set_source_meta(bib.path, { author = 'Kant', type = 'book' })
+local s = api.set_source_meta(bib.path, { author = 'Kant', type = 'book', by = 'claude' })
 check("api.set_source_meta ok", s.ok, vim.inspect(s))
 check("source_author written", fm_of(bib.path).source_author == 'Kant',
   vim.inspect(fm_of(bib.path).source_author))
 check("source_type written", fm_of(bib.path).source_type == 'book',
   vim.inspect(fm_of(bib.path).source_type))
 -- Partial update touches only the key given.
-local s2 = api.set_source_meta(bib.path, { author = 'Hume' })
+local s2 = api.set_source_meta(bib.path, { author = 'Hume', by = 'claude' })
 check("partial update ok", s2.ok, vim.inspect(s2))
 check("source_author updated", fm_of(bib.path).source_author == 'Hume')
 check("source_type left intact by the partial update", fm_of(bib.path).source_type == 'book')

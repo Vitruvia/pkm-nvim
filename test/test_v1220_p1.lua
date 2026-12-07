@@ -40,7 +40,7 @@ local citing = api.create('note', { title = 'Stein study', by = 'claude',
 check("the citing note was created", citing.ok, vim.inspect(citing))
 
 local bibtex = '@book{stein2003,\n  author = {Stein, N.},\n  title = {On Method},\n  year = {2003}\n}'
-local r1 = api.cite_source(citing.path, { title = 'Stein 2003 — On Method', bibtex = bibtex })
+local r1 = api.cite_source(citing.path, { title = 'Stein 2003 — On Method', bibtex = bibtex, by = 'claude' })
 check("cite_source returns ok", r1.ok, vim.inspect(r1))
 check("a bib note was created", r1.ok and r1.bib and r1.bib.created == true, vim.inspect(r1))
 check("the created bib note carries the by-claude filename marker",

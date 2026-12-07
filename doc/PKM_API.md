@@ -181,19 +181,19 @@ path.
 
 | Function | Returns |
 |---|---|
-| `create(note_type, opts)` | `{ ok, path, number, filename, title, tags, author }` — `note_type` is `"note"`/`"agg"`/`"bib"`; `opts = { title?, by?, tags?, body?, source_author?, source_type? }`. `body` (string or list of lines) populates the note; `by` stamps the authorship demarcation (§ 7). Headless: no prompt, no buffer opened. |
-| `set_body(path, content, opts?)` | `{ ok }` — replace a note's body (the prose after the frontmatter); the frontmatter is preserved and the citation graph is reconciled to the new body. Refuses behind an unsaved buffer — in this session **or in another Neovim session** (v1.85.0; see *Unsaved buffers in other Neovim sessions* below). **With `opts`** (v1.85.0) it is the *checked* write, a one-note `write_notes`: `opts = { expected_sha?, dry_run?, by?, history?, timeout? }` → `{ ok, dry_run, by, changed, diff, sha_before, sha_after?, history?, error? }`; `last_updated_on` is stamped; `history` defaults to **false** here. |
-| `write_notes(entries, opts?)` | `{ ok, dry_run, by, written, unchanged, notes = [{ path, changed, diff, sha_before, sha_after?, error? }], history?, rolled_back?, error? }` — write the bodies of **several notes as one checked batch** (v1.85.0). `entries = [{ path, body? \| content?, expected_sha? }]`: `body` is the prose after the frontmatter; `content` is the **whole file** as edited from an exported copy — its frontmatter must equal the note's, line for line, or the entry is refused (the frontmatter is the API's). `expected_sha` is the sha256 of the file's bytes when it was read (`file_sha`) — a compare-and-swap. `opts = { dry_run?, by? ('claude'), history? (true), timeout? }`. See *Checked batch writes* below. |
-| `write_notes_preview(entries)` | the `write_notes` result with `dry_run = true` — every check, the per-note unified `diff` (of the body), `changed`, `sha_before`; writes nothing. The `tag_preview` twin. |
+| `create(note_type, opts)` | `{ ok, path, number, filename, title, tags, author }` — `note_type` is `"note"`/`"agg"`/`"bib"`; `opts = { title?, by?, model?, tags?, body?, source_author?, source_type? }`. `body` (string or list of lines) populates the note; `by` stamps the authorship demarcation (§ 7) — the `By<Author>_` marker, `author:`, and the `by-<agent>` tag; it must be one word of letters. `model` (v1.87.0) records the model that wrote the note in a `model:` frontmatter field. Headless: no prompt, no buffer opened. |
+| `set_body(path, content, opts?)` | `{ ok }` — replace a note's body (the prose after the frontmatter); the frontmatter is preserved and the citation graph is reconciled to the new body. Refuses behind an unsaved buffer — in this session **or in another Neovim session** (v1.85.0; see *Unsaved buffers in other Neovim sessions* below). **With `opts`** (v1.85.0) it is the *checked* write, a one-note `write_notes`: `opts = { expected_sha?, dry_run?, by?, history?, timeout? }` → `{ ok, dry_run, by, changed, diff, sha_before, sha_after?, history?, error? }`; `last_updated_on` is stamped; `history` defaults to **false** here. On an **agent's note**, `by` is required and must name its author (§ *Two agents in one vault*); the opts-less form is refused there. |
+| `write_notes(entries, opts?)` | `{ ok, dry_run, by, written, unchanged, notes = [{ path, changed, diff, sha_before, sha_after?, error? }], history?, rolled_back?, error? }` — write the bodies of **several notes as one checked batch** (v1.85.0). `entries = [{ path, body? \| content?, expected_sha? }]`: `body` is the prose after the frontmatter; `content` is the **whole file** as edited from an exported copy — its frontmatter must equal the note's, line for line, or the entry is refused (the frontmatter is the API's). `expected_sha` is the sha256 of the file's bytes when it was read (`file_sha`) — a compare-and-swap. `opts = { dry_run?, by? ('claude' in the history of a human note), history? (true), timeout? }`; an agent's note in the batch needs `by` naming its author, or the whole batch is refused. See *Checked batch writes* below. |
+| `write_notes_preview(entries, opts?)` | the `write_notes` result with `dry_run = true` (pass the same `opts.by` the write will carry; v1.87.0) — every check, the per-note unified `diff` (of the body), `changed`, `sha_before`; writes nothing. The `tag_preview` twin. |
 | `file_sha(path)` | the sha256 (hex) of the note file's bytes exactly as on disk — what to keep at export and pass back as `expected_sha`; `nil` if unreadable. Same value as `vim.fn.sha256(io.open(path, 'rb'):read('*a'))`. |
-| `append_body(path, content)` | `{ ok }` — add to a note's body, same rules. |
-| `insert_section(path, heading, content, opts)` | `{ ok }` — write into a *named section* (found by heading text); `opts.mode` is `'append'` (default) or `'replace'`. Frontmatter preserved, graph reconciled. |
-| `annotate(ref, content, opts)` | `{ ok }` — add a **marked comment** to a note that is **not** your own. The `By <Author>: ` marker is applied for you (not optional) and the block lands at a boundary — the end of `opts.heading`'s section, or the note's end — never inline. `opts = { heading?, by? }` (`by` defaults to `claude`). It writes only your block; the user's text is untouched. Authorisation is the caller's (see §§ 5.3, 7 in `doc/AGENT_PROTOCOL.md`); this supplies mechanism + marker, not permission. |
-| `rename(ref, new_name)` | `{ ok, path, filename, title }` — rename a note. A consolidated note keeps its number and type prefix; `new_name` is the *human* part only, sanitised for you. Propagates through every citation. Headless twin of `:PKMNote rename`. |
-| `changetype(ref, new_type)` | `{ ok, path, filename, type, title }` — change a consolidated note's type (`"note"`/`"agg"`/`"bib"`); renames the file to the new prefix and propagates through citations. Twin of `:PKMNote changetype`. |
+| `append_body(path, content, opts?)` | `{ ok }` — add to a note's body, same rules. `opts = { by? }`; on an agent's note only its author appends — another agent uses `annotate`. |
+| `insert_section(path, heading, content, opts)` | `{ ok }` — write into a *named section* (found by heading text); `opts.mode` is `'append'` (default) or `'replace'`; `opts.by` names the caller (required on an agent's note, in either mode). Frontmatter preserved, graph reconciled. |
+| `annotate(ref, content, opts)` | `{ ok }` — add a **marked comment** to a note that is **not** your own — a user's, or another agent's (the only way to add to one). The `By <Author>: ` marker is applied for you (not optional) and the block lands at a boundary — the end of `opts.heading`'s section, or the note's end — never inline. `opts = { by, heading? }` — **`by` is required** and signs the block (v1.87.0; no default). It writes only your block; the user's text is untouched. Authorisation is the caller's (see §§ 5.3, 7 in `doc/AGENT_PROTOCOL.md`); this supplies mechanism + marker, not permission. |
+| `rename(ref, new_name, opts?)` | `{ ok, path, filename, title }` — rename a note. A consolidated note keeps its number and type prefix; `new_name` is the *human* part only, sanitised for you. Propagates through every citation. Headless twin of `:PKMNote rename`. |
+| `changetype(ref, new_type, opts?)` | `{ ok, path, filename, type, title }` — change a consolidated note's type (`"note"`/`"agg"`/`"bib"`); renames the file to the new prefix and propagates through citations. Twin of `:PKMNote changetype`. |
 | `transpose(ref, target, opts)` | `{ ok, path, filename, type, title, original_deleted }` — move a note to another PKM type (`target` = `"note"`/`"journal"`/`"scratchpad"`). This is both **promote** and **transpose**: the original is deleted unless `opts.keep_original`. For `target="note"`, `opts.subtype` picks note/agg/bib and `opts.title` names it. Twin of `:PKMNote promote`/`transpose`. |
-| `delete(path)` | `{ ok, author, trashed }` — through the guard: refuses any note with no `By<Author>` marker, and trashes rather than hard-deletes. |
-| `merge(survivor_ref, absorbed_ref, opts?)` | `{ ok, survivor, redirected, absorbed_title }` — fold `absorbed` into `survivor`: append its body (under `opts.heading` if given), **redirect** its citation graph onto the survivor (inbound citers re-pointed, the survivor gains the absorbed note's outbound cites), union its topical tags, then trash it. The graph is redirected *before* the trash, so nothing dangles. **Both notes must be assistant-authored.** Destructive — the act on `duplicates`/`unlinked_pairs` findings. |
+| `delete(path, opts?)` | `{ ok, author, trashed }` — through the guard: refuses any note with no `By<Author>` marker, refuses another agent's note (`opts.by` must name the author, v1.87.0), and trashes rather than hard-deletes. |
+| `merge(survivor_ref, absorbed_ref, opts?)` | `{ ok, survivor, redirected, absorbed_title }` — fold `absorbed` into `survivor`: append its body (under `opts.heading` if given), **redirect** its citation graph onto the survivor (inbound citers re-pointed, the survivor gains the absorbed note's outbound cites), union its topical tags, then trash it. The graph is redirected *before* the trash, so nothing dangles. **Both notes must be authored by the agent named in `opts.by`** (v1.87.0). Destructive — the act on `duplicates`/`unlinked_pairs` findings. |
 | `authored_by(path)` | the agent author read from the filename, or `nil` for a human note. |
 
 **Checked batch writes (v1.85.0).** For a script that edits a *set* of notes —
@@ -233,17 +233,17 @@ atomicity, history, author), not the right.
 | Function | Returns |
 |---|---|
 | `cite(source, target_ref)` | `{ ok }` — appends the citation and syncs both sides of the graph. Idempotent. |
-| `uncite(source, target_ref)` | `{ ok, removed }` — removes every citation to the target; `removed` counts the tokens taken out. |
-| `cite_source(citing_ref, source, opts?)` | `{ ok, bib = { path, number, title, created }, cited, heading, token }` — record a **source**: find its bib note (by `source.title`, exact then substring, among indexed `bib` notes) or **create** one (`source.bibtex` at the top, optional `source.notes`, `by` default `claude`), then cite it. Places the token under `opts.heading` (default `References`, created if absent) or, with `opts.heading = false`, at the body's end. Idempotent (`cited = false` if already present). Single-vault, like every citation. |
+| `uncite(source, target_ref, opts?)` | `{ ok, removed }` — removes every citation to the target; `removed` counts the tokens taken out. The tokens leave `source`'s text, so on an agent's note `opts.by` must name its author. |
+| `cite_source(citing_ref, source, opts?)` | `{ ok, bib = { path, number, title, created }, cited, heading, token }` — record a **source**: find its bib note (by `source.title`, exact then substring, among indexed `bib` notes) or **create** one (`source.bibtex` at the top, optional `source.notes`; creating one **requires `source.by`** — v1.87.0, no default; `''` = an unmarked bib note; finding one needs no `by`), then cite it. Places the token under `opts.heading` (default `References`, created if absent) or, with `opts.heading = false`, at the body's end. Idempotent (`cited = false` if already present). Single-vault, like every citation. |
 | `resolve(ref)` | `{ ok, identifier, type, short_id, path, title }` — resolve a reference to the note it names: a path, an identifier (`note-0042`), a token (`note[0042]`), or a **bare number** (`0042`/`42`, v1.85.0) when exactly one note holds it — several holders are refused, naming them. Every `ref`-taking function resolves the same way. |
 
 ### Tags
 
 | Function | Returns |
 |---|---|
-| `tag(paths, ops)` | `{ ok, applied, errors }` — apply `{ add?, remove?, rename? }` across notes, writing to disk. |
+| `tag(paths, ops, opts?)` | `{ ok, applied, errors }` — apply `{ add?, remove?, rename? }` across notes, writing to disk. Adding is open; a `remove`/`rename` touching an agent's note needs `opts.by` naming its author, else the whole batch is refused. |
 | `tag_preview(paths, ops)` | `{ path, before, after }[]` — what `tag` would change, touching nothing. |
-| `tag_note(path, ops)` | `{ ok }` — one named note; refuses to run behind an unsaved buffer. |
+| `tag_note(path, ops, opts?)` | `{ ok }` — one named note; refuses to run behind an unsaved buffer. Same `by` rule as `tag`. |
 | `rename_tag(from, to)` | `{ ok, applied, errors }` — rename a tag across the whole vault. Renaming onto a tag that already exists **merges** the two (deduplicated); this is the vault-wide "merge tags" operation. `applied` counts the notes changed. |
 
 ### Query (read-only)
@@ -265,7 +265,7 @@ atomicity, history, author), not the right.
 |---|---|
 | `views()` | the view registry. |
 | `view_members(name)` | the note paths matching a named view's full filter chain. |
-| `set_membership(path, view_name, kind)` | `{ ok }` — add/remove a note from a view by writing the tags that define it. `kind` is `"add"`/`"remove"`. Resolves the view's tag condition **against the note's present tags**, so a subview under an OR parent the note already satisfies is written unambiguously; returns an error (never a prompt) only when the change is genuinely ambiguous (distinct cheapest tag-sets) or the view is not a tag condition. |
+| `set_membership(path, view_name, kind, opts?)` | `{ ok }` — add/remove a note from a view by writing the tags that define it. `kind` is `"add"`/`"remove"`; `remove` on an agent's note needs `opts.by` naming its author. Resolves the view's tag condition **against the note's present tags**, so a subview under an OR parent the note already satisfies is written unambiguously; returns an error (never a prompt) only when the change is genuinely ambiguous (distinct cheapest tag-sets) or the view is not a tag condition. |
 | `save_view(name, expr)` | `{ ok }` — save a **top-level** view defined by a filter expression (the parentless twin of `save_subproject`). Replaces an existing view of the same name. Fails when the name is blank or the filter does not parse. |
 | `save_subproject(name, parent, filter_expr)` | `{ ok }` — save a sub-view under an existing parent, defined by a filter expression. Fails if the parent is missing or the filter does not parse. Under the **containment** model the subview keeps its own filter as its membership and the parent rolls it up, so nesting never narrows or empties the child. To *move* an existing subview, use `reparent_view`, not a re-save. |
 | `rename_view(old_name, new_name)` | `{ ok }` — rename a view in place, **re-pointing every child's `parent`** so a non-leaf renames without orphaning its subtree (unlike delete-old + save-new). Fails if the new name is taken; a config-defined view can't be renamed here. |
@@ -392,8 +392,36 @@ does not answer (`"… did not answer — cannot confirm …"`). A note open but
 
 `create` with `by = <agent>` stamps authorship three ways
 (`doc/AGENT_PROTOCOL.md` § 7): the `By<Author>` filename marker, the `author`
-frontmatter field, and the queryable `by-claude` tag. `delete` honours the
-filename marker — the one signal that survives a copy or a move between vaults.
+frontmatter field, and the queryable `by-<agent>` tag (`by-claude`, `by-gemini`;
+before v1.87.0 every agent got `by-claude`). `query('tag:by-gemini')` lists one
+agent's notes. `delete` honours the filename marker — the one signal that
+survives a copy or a move between vaults.
+
+### Two agents in one vault (v1.87.0)
+
+When two agents share a vault, each keeps its own notes. A note with a
+`By<Author>_` marker is changed only by a call whose `by` names that agent
+(case-insensitive). Guarded: `set_body`, `append_body`, `insert_section` (both
+modes), `write_notes` / `write_notes_preview`, `delete`, `merge` (both notes),
+`rename`, `set_title`, `set_source_meta`, `changetype`, `transpose`, `uncite` (the
+source note), `tag` / `tag_note` with `remove` or `rename`, and
+`set_membership(…, 'remove')`. Another agent's `by`, **or no `by` at all**, is
+refused before anything is written:
+
+```
+{ ok = false, error = "refusing to rewrite 0007_note_ByClaude_x.md: it was authored
+  by agent 'claude' and this call is by 'gemini'. Only its author may rewrite it; to
+  add to another agent's note, use annotate(…, { by = '<you>' }), and cite it freely" }
+```
+
+So pass `by` on **every** write, your own notes included. Toward another agent's
+note: read it, `cite` it (the edge), add a tag, and add a signed block with
+`annotate(…, { by = '<you>' })`. Human notes (no marker) are not this guard's
+concern. `by` is declared, not authenticated: the guard stops the honest
+mistake. Graph maintenance still reaches the other agent's note as an *edge* —
+`cite`/`uncite`/`rename`/`set_title` update its `cites`/`cited_by` frontmatter,
+and `merge` re-points the citation tokens of the notes that cited the absorbed
+note. The vault-wide `rename_tag` and `run_action` are not guarded.
 
 ## Coverage
 

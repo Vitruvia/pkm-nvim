@@ -129,13 +129,13 @@ check("the body lines are written into the file",
   vim.inspect(vim.fn.readfile(gamma.path)))
 check("the frontmatter is intact", fm_title(gamma.path) == 'Gamma', tostring(fm_title(gamma.path)))
 
-check("set_body replaces the body", api.set_body(gamma.path, 'replacement body').ok)
+check("set_body replaces the body", api.set_body(gamma.path, 'replacement body', { by = 'claude' }).ok)
 check("the old body is gone and the new is present",
   body_has(gamma.path, 'replacement body') and not body_has(gamma.path, 'first body line'),
   vim.inspect(vim.fn.readfile(gamma.path)))
 check("set_body preserved the frontmatter", fm_title(gamma.path) == 'Gamma')
 
-check("append_body adds after the body", api.append_body(gamma.path, 'appended tail').ok)
+check("append_body adds after the body", api.append_body(gamma.path, 'appended tail', { by = 'claude' }).ok)
 check("append keeps the prior body and adds the new",
   body_has(gamma.path, 'replacement body') and body_has(gamma.path, 'appended tail'))
 
@@ -154,7 +154,7 @@ local sec = api.create('note', { title = 'Sectioned', by = 'claude',
   body = '## Alpha\naaa\n\n## Beta\nbbb' })
 check("a sectioned note was created", sec.ok, vim.inspect(sec))
 check("append into Alpha lands inside Alpha, before Beta", (function()
-  local r = api.insert_section(sec.path, 'Alpha', 'x-in-alpha', { mode = 'append' })
+  local r = api.insert_section(sec.path, 'Alpha', 'x-in-alpha', { mode = 'append', by = 'claude' })
   if not r.ok then return false end
   local ls, ax, beta = vim.fn.readfile(sec.path), nil, nil
   for i, l in ipairs(ls) do
@@ -164,7 +164,7 @@ check("append into Alpha lands inside Alpha, before Beta", (function()
   return ax and beta and ax < beta
 end)(), vim.inspect(vim.fn.readfile(sec.path)))
 check("replace swaps a section's body, keeping the heading", (function()
-  local r = api.insert_section(sec.path, 'Beta', 'new-beta-body', { mode = 'replace' })
+  local r = api.insert_section(sec.path, 'Beta', 'new-beta-body', { mode = 'replace', by = 'claude' })
   if not r.ok then return false end
   local hasnew, hasold, hashdr = false, false, false
   for _, l in ipairs(vim.fn.readfile(sec.path)) do
@@ -174,7 +174,7 @@ check("replace swaps a section's body, keeping the heading", (function()
   end
   return hasnew and not hasold and hashdr
 end)(), vim.inspect(vim.fn.readfile(sec.path)))
-check("an unknown section is refused", not api.insert_section(sec.path, 'Nope', 'x').ok)
+check("an unknown section is refused", not api.insert_section(sec.path, 'Nope', 'x', { by = 'claude' }).ok)
 
 print("\n== find locates a subject across views, tags, and titles ==")
 local eps = api.create('note', { title = 'Orcamento', by = 'claude', tags = { 'orçamentária' } })
@@ -191,12 +191,12 @@ check("find matches a note title", #(api.find('orcam').notes) >= 1)
 check("an empty term is refused", not api.find('').ok)
 
 print("\n== the deletion guard protects human notes and trashes agent notes ==")
-local del_human = api.delete(beta.path)
+local del_human = api.delete(beta.path, { by = 'claude' })
 check("deleting a human note is refused", not del_human.ok and del_human.error ~= nil,
   vim.inspect(del_human))
 check("the refusal names the missing marker",
   del_human.error and del_human.error:find('marker', 1, true) ~= nil, del_human.error)
-local del_agent = api.delete(alpha.path)
+local del_agent = api.delete(alpha.path, { by = 'claude' })
 check("deleting an agent note succeeds and trashes", del_agent.ok and del_agent.trashed,
   vim.inspect(del_agent))
 check("it reports the author", del_agent.author == 'Claude', tostring(del_agent.author))

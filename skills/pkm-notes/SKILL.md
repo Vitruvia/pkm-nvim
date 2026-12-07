@@ -105,18 +105,19 @@ api.create('note', { title = 'AFO audit', by = 'claude', tags = { 'afo' },
                      body = 'What I learned…\n\n## Detail\n…' })
 --   → { ok=true, path=…, number=…, filename='…_ByClaude_…', tags={…,'by-claude'} }
 
-api.set_body(path, text)       -- replace a note's prose (frontmatter preserved) — YOUR OWN notes
-api.append_body(path, text)    -- add to a note's prose — YOUR OWN notes
-api.write_notes_preview({ { path=p, body=t, expected_sha=s } })  -- diff of N notes, writes nothing
-api.write_notes({ { path=p, body=t, expected_sha=s } })          -- N bodies, all-or-nothing + history
+-- EVERY write passes by='claude' (v1.87.0): an agent's note is changed only by its author
+api.set_body(path, text, { by = 'claude' })     -- replace a note's prose (frontmatter preserved) — YOUR OWN notes
+api.append_body(path, text, { by = 'claude' })  -- add to a note's prose — YOUR OWN notes
+api.write_notes_preview({ { path=p, body=t, expected_sha=s } }, { by = 'claude' })  -- diff of N notes, writes nothing
+api.write_notes({ { path=p, body=t, expected_sha=s } }, { by = 'claude' })          -- N bodies, all-or-nothing + history
 api.file_sha(path)             -- sha256 of the file NOW: keep it, pass it back as expected_sha
-api.annotate(ref, text, { heading = 'Notes' })  -- add a By-Claude-marked comment to a USER's note (with permission)
-api.rename(ref, new_name)      -- rename, keeping a consolidated note's number/type prefix
-api.changetype(ref, 'agg')     -- change a consolidated note's type (note|agg|bib)
-api.transpose(ref, 'journal')  -- move a note between folders (promote/transpose)
-api.cite(source, target_ref)   -- link two notes (keeps both sides of the graph)
-api.cite_source(note, { title='Stein 2003', bibtex='@book{...}' })  -- find/create a source's BIB note, then cite it — use for SOURCES
-api.tag(paths, { add = { 'x' }, remove = { 'y' } })   -- bulk retag
+api.annotate(ref, text, { by = 'claude', heading = 'Notes' })  -- signed comment on a USER's (with permission) or ANOTHER AGENT's note; by is required
+api.rename(ref, new_name, { by = 'claude' })      -- rename, keeping a consolidated note's number/type prefix
+api.changetype(ref, 'agg', { by = 'claude' })     -- change a consolidated note's type (note|agg|bib)
+api.transpose(ref, 'journal', { by = 'claude' })  -- move a note between folders (promote/transpose)
+api.cite(source, target_ref)   -- link two notes (keeps both sides of the graph) — open toward any note
+api.cite_source(note, { title='Stein 2003', bibtex='@book{...}', by = 'claude' })  -- find/create a source's BIB note, then cite it — use for SOURCES
+api.tag(paths, { add = { 'x' }, remove = { 'y' } }, { by = 'claude' })   -- bulk retag (remove/rename on an agent's note needs by)
 api.find('afo')                -- search views + tags + titles at once (ACTIVE vault) — START HERE for "where is X"
 api.find_all('afo')            -- CROSS-VAULT: which of my vaults holds X? (groups matches per vault)
 api.structure()                -- COMPACT map: views+counts + tag catalog, no full dump — START HERE to orient in a vault
@@ -135,8 +136,8 @@ api.related_unlinked(ref)      -- notes related to this one but NOT linked yet �
 api.unlinked_pairs()           -- VAULT-WIDE: every related-but-unlinked pair, ranked — sweep for missing links
 api.stale()                    -- notes likely needing a re-check: missing references/date (§10 review queue)
 api.duplicates()               -- near-identical notes (body/title/tag similarity) → candidates for api.merge
-api.delete(path)               -- guarded: removes only notes YOU authored, trashes them
-api.merge(survivor, absorbed)  -- fold one note into another: body + redirected graph, then trash (both must be yours) — DESTRUCTIVE
+api.delete(path, { by = 'claude' })   -- guarded: removes only notes YOU authored, trashes them
+api.merge(survivor, absorbed, { by = 'claude' })  -- fold one note into another: body + redirected graph, then trash (both must be yours) — DESTRUCTIVE
 api.actions()                  -- discover the enumerable bulk operations
 api.buffer_state(paths)        -- is a note open/MODIFIED in the user's editor (another Neovim)? read-only
 ```
@@ -213,9 +214,18 @@ vault.
 ## Authorship — always mark your work
 
 Create with `by = 'claude'`. It stamps three signals: the `By<Author>` filename
-marker, the `author` frontmatter field, and the queryable `by-claude` tag. **Never
-create a note without it.** When you add a comment to a note you did not author,
-begin it with `By Claude: `.
+marker, the `author` frontmatter field, and the queryable `by-<agent>` tag
+(`by-claude`; another agent gets its own, e.g. `by-gemini`). **Never create a
+note without it.** When you add a comment to a note you did not author, use
+`annotate(…, { by = 'claude' })`, which begins it with `By Claude: `.
+
+**Two agents in one vault (v1.87.0).** A note marked `By<Agent>_` is rewritten,
+deleted, merged, renamed, retyped, moved, retitled or stripped of tags **only by
+a call whose `by` names that agent** — so **pass `by = 'claude'` on every
+write**, your own notes included (a write with no `by` on an agent's note is
+refused). Another agent's note (`ByGemini_…`): read it, `cite` it, tag it, and
+add to it only with `annotate(…, { by = 'claude' })`. `query('tag:by-gemini')`
+lists its notes.
 
 ## Safety and modes
 
@@ -363,7 +373,8 @@ for vault notes proceeds regardless.
   `I -`, alínea `a)`, subalínea `i.`, indenting each nested level 4 spaces. The
   full marker table and wrap rules are in **`CONVENTIONS.md` § Lists** — follow it
   rather than inventing marker styles the tooling won't recognise.
-- **Your own notes:** write freely with `set_body`/`append_body`/`insert_section`.
+- **Your own notes:** write freely with `set_body`/`append_body`/`insert_section`,
+  passing `{ by = 'claude' }`. **Another agent's note:** `annotate` only.
   **A user's note:** add content only with permission, and use **`annotate`** —
   `annotate(path, text, { heading = … })` — which bakes in the `By Claude: ` marker
   and places the block at a boundary for you. Do **not** use `set_body`/

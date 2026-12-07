@@ -71,7 +71,7 @@ check("a low threshold admits more pairs",
 
 print("== detect → merge → the duplicate is gone ==")
 local dup = find_pair(r.pairs, 'Fire spells', 'Fire spells')
-local m = api.merge(dup.a.path, dup.b.path)
+local m = api.merge(dup.a.path, dup.b.path, { by = 'claude' })
 check("merging the duplicate pair succeeds", m.ok, vim.inspect(m))
 check("after the merge, that duplicate pair is no longer reported", (function()
   local again = api.duplicates()

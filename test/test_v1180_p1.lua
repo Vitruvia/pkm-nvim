@@ -52,7 +52,7 @@ check("two notes created", src.ok and tgt.ok, vim.inspect({ src, tgt }))
 check("src cites tgt", api.cite(src.path, tgt.path).ok)
 local token = string.format('note[%04d]', tgt.number)
 
-local rn = api.rename(tgt.path, 'Renamed Target')
+local rn = api.rename(tgt.path, 'Renamed Target', { by = 'claude' })
 check("rename returns ok", rn.ok, vim.inspect(rn))
 check("the file moved to the new stem", readable(rn.path) and not readable(tgt.path),
   vim.inspect(rn))
@@ -73,7 +73,7 @@ local typed  = api.create('note', { title = 'Typed', by = 'claude' })
 check("changetype base notes created", ct_src.ok and typed.ok)
 check("citer cites typed", api.cite(ct_src.path, typed.path).ok)
 
-local ct = api.changetype(typed.path, 'agg')
+local ct = api.changetype(typed.path, 'agg', { by = 'claude' })
 check("changetype returns ok", ct.ok, vim.inspect(ct))
 check("the new file carries the agg prefix",
   ct.filename and ct.filename:find(string.format('%04d_agg_', typed.number), 1, true) ~= nil,
@@ -81,7 +81,7 @@ check("the new file carries the agg prefix",
 check("the old note-typed file is gone", not readable(typed.path))
 check("the citation in citer followed the type change",
   file_has(ct_src.path, string.format('%04d_agg', typed.number)), 'expected agg stem in citer')
-check("an invalid type is refused", not api.changetype(ct.path, 'zzz').ok)
+check("an invalid type is refused", not api.changetype(ct.path, 'zzz', { by = 'claude' }).ok)
 check("changetype on a non-consolidated name is refused (no valid prefix)",
   not api.changetype('/tmp/not-a-note.md', 'agg').ok)
 
@@ -89,7 +89,7 @@ print("\n== transpose moves a note between folders, deleting the original ==")
 local mover = api.create('note', { title = 'Mover', by = 'claude',
   body = 'body of the mover' })
 check("mover created", mover.ok, vim.inspect(mover))
-local tj = api.transpose(mover.path, 'journal')
+local tj = api.transpose(mover.path, 'journal', { by = 'claude' })
 check("transpose to journal returns ok", tj.ok, vim.inspect(tj))
 check("the journal file exists and carries the body",
   readable(tj.path) and file_has(tj.path, 'body of the mover'), vim.inspect(tj))
@@ -101,19 +101,19 @@ check("transpose opened no buffer", no_buffer_of(tj.path))
 
 print("\n== transpose can keep the original, and can name a consolidated target ==")
 local keep = api.create('note', { title = 'Keep', by = 'claude' })
-local kt = api.transpose(keep.path, 'journal', { keep_original = true })
+local kt = api.transpose(keep.path, 'journal', { keep_original = true, by = 'claude' })
 check("keep_original leaves the source in place",
   kt.ok and not kt.original_deleted and readable(keep.path), vim.inspect(kt))
 
 -- A consolidated → consolidated bib transpose, naming the target — the same
 -- shape :PKMNote promote produces when it lands on a consolidated note.
 local scratch = api.create('note', { title = 'ScratchSeed', by = 'claude' })
-local promoted = api.transpose(scratch.path, 'note', { subtype = 'bib', title = 'Promoted Bib' })
+local promoted = api.transpose(scratch.path, 'note', { subtype = 'bib', title = 'Promoted Bib', by = 'claude' })
 check("promote-style transpose to a bib note returns ok", promoted.ok, vim.inspect(promoted))
 check("the promoted file carries the bib prefix and the given title",
   promoted.filename and promoted.filename:find('_bib_', 1, true) ~= nil
   and promoted.filename:find('Promoted_Bib', 1, true) ~= nil, promoted.filename)
-check("an unknown target type is refused", not api.transpose(keep.path, 'nope').ok)
+check("an unknown target type is refused", not api.transpose(keep.path, 'nope', { by = 'claude' }).ok)
 
 print("\n== rename_tag renames vault-wide and merges onto an existing tag ==")
 local a = api.create('note', { title = 'TagA', by = 'claude', tags = { 'alpha' } })

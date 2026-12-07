@@ -115,7 +115,7 @@ check("summary lists", #st.modified == 1 and #st.open == 2, vim.inspect({ st.ope
 check("buffer_state is JSON-encodable", pcall(vim.json.encode, st))
 
 local before = read(n1.path)
-local r1 = api.set_body(n1.path, 'overwritten')
+local r1 = api.set_body(n1.path, 'overwritten', { by = 'claude' })
 check("set_body refuses the note modified elsewhere",
   r1.ok == false and tostring(r1.error):find('another Neovim (pid ' .. child.pid, 1, true) ~= nil,
   vim.inspect(r1))
@@ -124,24 +124,24 @@ check("…and wrote nothing", read(n1.path) == before)
 local function refused_elsewhere(res)
   return res.ok == false and tostring(res.error):find('another Neovim', 1, true) ~= nil
 end
-local ra = api.append_body(n1.path, 'x')
+local ra = api.append_body(n1.path, 'x', { by = 'claude' })
 check("append_body refuses it", refused_elsewhere(ra), vim.inspect(ra))
-local ri = api.insert_section(n1.path, 'Notes', 'x')
+local ri = api.insert_section(n1.path, 'Notes', 'x', { by = 'claude' })
 check("insert_section refuses it", refused_elsewhere(ri), vim.inspect(ri))
 local rt = api.tag_note(n1.path, { add = { 'x' } })
 check("tag_note refuses it", refused_elsewhere(rt), vim.inspect(rt))
-local rn = api.annotate(n1.path, 'x')
+local rn = api.annotate(n1.path, 'x', { by = 'claude' })
 check("annotate refuses it", refused_elsewhere(rn), vim.inspect(rn))
 local rc = api.cite(n3.path, n1.path)
 check("cite INTO it refuses (the target gets the backlink)", refused_elsewhere(rc), vim.inspect(rc))
-local rs = api.cite_source(n1.path, { title = 'Some Book', bibtex = '@book{x}' })
+local rs = api.cite_source(n1.path, { title = 'Some Book', bibtex = '@book{x}', by = 'claude' })
 check("cite_source FROM it refuses", refused_elsewhere(rs), vim.inspect(rs))
 check("…and the citing note is untouched", not read(n3.path):find('note[', 1, true))
 
-local r2 = api.set_body(n2.path, 'two, rewritten')
+local r2 = api.set_body(n2.path, 'two, rewritten', { by = 'claude' })
 check("set_body proceeds on a note open but clean elsewhere",
   r2.ok == true and read(n2.path):find('two, rewritten', 1, true) ~= nil, vim.inspect(r2))
-local r3 = api.set_body(n3.path, 'three, rewritten')
+local r3 = api.set_body(n3.path, 'three, rewritten', { by = 'claude' })
 check("set_body proceeds on a note open nowhere", r3.ok == true, vim.inspect(r3))
 
 -- An extra address (opts.servers) that nothing listens on: reported, not blocking.
@@ -181,7 +181,7 @@ vim.system({ nvim_exe, '--clean', '--headless', '--server', reg[1].server,
 child:wait(10000)
 check("the other session's entry is gone after it quits",
   vim.fn.filereadable(child_file) == 0 and #inst.registered() == 0, vim.inspect(inst.registered()))
-local r4 = api.set_body(n1.path, 'one, rewritten')
+local r4 = api.set_body(n1.path, 'one, rewritten', { by = 'claude' })
 check("…and the note is writable again", r4.ok == true, vim.inspect(r4))
 
 -- =============================================================================

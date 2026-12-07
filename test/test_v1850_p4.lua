@@ -72,7 +72,7 @@ local shaA, shaB = api.file_sha(A.path), api.file_sha(B.path)
 local pv = api.write_notes_preview({
   { path = A.path, body = 'alpha REWRITTEN', expected_sha = shaA },
   { path = B.path, body = body_of(B.path):gsub('^\n', '') },   -- the same body
-})
+}, { by = 'claude' })
 check("preview ok, dry_run", pv.ok and pv.dry_run == true, vim.inspect(pv.error))
 check("preview: A changed, with a unified diff",
   pv.notes[1].changed == true and pv.notes[1].diff:find('+alpha REWRITTEN', 1, true) ~= nil
@@ -89,7 +89,7 @@ print("\n== all or nothing ==")
 local r1 = api.write_notes({
   { path = A.path, body = 'alpha REWRITTEN', expected_sha = shaA },
   { path = B.path, body = 'beta REWRITTEN',  expected_sha = string.rep('0', 64) },   -- stale
-})
+}, { by = 'claude' })
 check("a stale expected_sha refuses the batch",
   r1.ok == false and r1.written == 0 and tostring(r1.error):find('sha mismatch', 1, true) ~= nil,
   vim.inspect(r1.error))
@@ -97,16 +97,16 @@ check("…the conflict is on B", r1.notes[2].error ~= nil and r1.notes[1].error 
 -- The reading to exclude: "the good entry went through before the bad one".
 check("…and A, listed FIRST, was not written", api.file_sha(A.path) == shaA)
 
-local r2 = api.write_notes({ { path = A.path, body = 'x' }, { path = A.path, body = 'y' } })
+local r2 = api.write_notes({ { path = A.path, body = 'x' }, { path = A.path, body = 'y' } }, { by = 'claude' })
 check("the same note twice is refused", r2.ok == false and api.file_sha(A.path) == shaA, vim.inspect(r2.error))
 
-local r3 = api.write_notes({ { path = A.path, body = 'x', content = 'y' } })
+local r3 = api.write_notes({ { path = A.path, body = 'x', content = 'y' } }, { by = 'claude' })
 check("body AND content in one entry is refused", r3.ok == false)
 
 -- An unsaved buffer in this session.
 vim.cmd('edit ' .. vim.fn.fnameescape(B.path))
 vim.api.nvim_buf_set_lines(0, -1, -1, false, { 'unsaved' })
-local r4 = api.write_notes({ { path = A.path, body = 'alpha REWRITTEN' }, { path = B.path, body = 'b2' } })
+local r4 = api.write_notes({ { path = A.path, body = 'alpha REWRITTEN' }, { path = B.path, body = 'b2' } }, { by = 'claude' })
 check("a note with unsaved edits here refuses the batch",
   r4.ok == false and tostring(r4.error):find('unsaved', 1, true) ~= nil and api.file_sha(A.path) == shaA,
   vim.inspect(r4.error))
@@ -152,12 +152,12 @@ print("\n== content mode (an edited copy of the whole file) ==")
 local cur = bytes(B.path)
 local sha_cur = vim.fn.sha256(cur)
 local edited = cur:gsub('beta REWRITTEN', 'beta FROM COPY')
-local r6 = api.write_notes({ { path = B.path, content = edited, expected_sha = sha_cur } })
+local r6 = api.write_notes({ { path = B.path, content = edited, expected_sha = sha_cur } }, { by = 'claude' })
 check("a copy with only the body edited applies", r6.ok == true and r6.written == 1, vim.inspect(r6.error))
 check("…its body is the copy's", body_of(B.path):find('beta FROM COPY', 1, true) ~= nil)
 local cur2 = bytes(B.path)
 local touched = cur2:gsub('title: "Batch B"', 'title: "Hacked"'):gsub('beta FROM COPY', 'beta AGAIN')
-local r7 = api.write_notes({ { path = B.path, content = touched } })
+local r7 = api.write_notes({ { path = B.path, content = touched } }, { by = 'claude' })
 check("a copy that changed the frontmatter is refused",
   r7.ok == false and tostring(r7.error):find('frontmatter', 1, true) ~= nil, vim.inspect(r7.error))
 check("…and nothing was written", bytes(B.path) == cur2)
@@ -172,7 +172,7 @@ local r8 = api.write_notes({
   -- A is written first, and its new body adds an edge to D (a backlink on D).
   { path = A.path, body = 'A in a failing batch, citing [note[' .. string.format('%04d', D.number) .. ']]' },
   { path = B.path, body = 'B cannot be written' },
-}, { history = false })
+}, { history = false, by = 'claude' })
 vim.uv.fs_chmod(B.path, tonumber('666', 8))
 check("a write failure mid-batch → ok=false, rolled_back", r8.ok == false and r8.rolled_back == true,
   vim.inspect({ r8.error, r8.rolled_back }))
@@ -188,20 +188,26 @@ check("…B is untouched", bytes(B.path) == b_before)
 print("\n== set_body(path, content, opts) ==")
 -- =============================================================================
 local s0 = api.file_sha(A.path)
-local d = api.set_body(A.path, 'alpha via set_body', { dry_run = true })
+local d = api.set_body(A.path, 'alpha via set_body', { dry_run = true, by = 'claude' })
 check("set_body dry_run: diff, nothing written",
   d.ok and d.dry_run and d.changed and d.diff:find('+alpha via set_body', 1, true) ~= nil
     and api.file_sha(A.path) == s0, vim.inspect(d))
-local x = api.set_body(A.path, 'alpha via set_body', { expected_sha = 'stale' })
+local x = api.set_body(A.path, 'alpha via set_body', { expected_sha = 'stale', by = 'claude' })
 check("set_body with a stale expected_sha refuses", x.ok == false and api.file_sha(A.path) == s0)
 local n_hist = #history_files()
-local w = api.set_body(A.path, 'alpha via set_body', { expected_sha = s0 })
+local w = api.set_body(A.path, 'alpha via set_body', { expected_sha = s0, by = 'claude' })
 check("set_body with the right sha writes", w.ok and body_of(A.path):find('alpha via set_body', 1, true) ~= nil,
   vim.inspect(w))
 check("…without a history entry by default", #history_files() == n_hist)
-local plain = api.set_body(A.path, 'plain write')
+-- v1.87.0: an agent's note is not rewritten by a call that names no author, so
+-- the plain (opts-less) write is shown on a human note, and refused on A.
+local plain_refused = api.set_body(A.path, 'plain write')
+check("set_body without opts on an agent's note: refused (v1.87.0, no by)",
+  plain_refused.ok == false and body_of(A.path):find('plain write', 1, true) == nil, vim.inspect(plain_refused))
+local H = api.create('note', { title = 'Batch Human', body = 'human original' })
+local plain = api.set_body(H.path, 'plain write')
 check("set_body without opts: the plain write, as before",
-  plain.ok == true and plain.diff == nil and body_of(A.path):find('plain write', 1, true) ~= nil)
+  plain.ok == true and plain.diff == nil and body_of(H.path):find('plain write', 1, true) ~= nil)
 
 -- =============================================================================
 print("\n== the cross-session guard applies to the batch ==")
@@ -216,7 +222,7 @@ vim.fn.mkdir(inst.dir(), 'p')
 local bfile = inst.dir() .. '/' .. busy.pid .. '.json'
 vim.fn.writefile({ vim.json.encode({ pid = busy.pid, server = addr }) }, bfile)
 local s1 = api.file_sha(A.path)
-local r9 = api.write_notes({ { path = A.path, body = 'blocked?' } }, { timeout = 600 })
+local r9 = api.write_notes({ { path = A.path, body = 'blocked?' } }, { timeout = 600, by = 'claude' })
 check("a registered session that does not answer → the batch is refused",
   r9.ok == false and tostring(r9.error):find('did not answer', 1, true) ~= nil and api.file_sha(A.path) == s1,
   vim.inspect(r9.error))

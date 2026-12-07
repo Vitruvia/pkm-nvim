@@ -43,7 +43,7 @@ check("the created stem carries the ByClaude_ marker",
 check("authored_by reports the agent before rename",
   api.authored_by(marked.path) == 'Claude', tostring(api.authored_by(marked.path)))
 
-local r = api.rename(marked.path, 'Bar Baz')
+local r = api.rename(marked.path, 'Bar Baz', { by = 'claude' })
 check("api.rename returned ok", r.ok, vim.inspect(r))
 check("the new stem STILL carries the ByClaude_ marker",
   r.path and stem_of(r.path):match('^%d+_note_ByClaude_'), r.path and stem_of(r.path))
@@ -57,7 +57,7 @@ print("\n== the caller must NOT restate the marker (no double marker) ==")
 local marked2 = api.create('note', { title = 'One', by = 'claude' })
 -- The old workaround was to include the marker in new_name; the fix makes that
 -- unnecessary, and a bare name must not stack a second marker.
-local r2 = api.rename(marked2.path, 'Two')
+local r2 = api.rename(marked2.path, 'Two', { by = 'claude' })
 check("bare rename produces exactly one marker",
   r2.path and stem_of(r2.path):match('^%d+_note_ByClaude_Two$'),
   r2.path and stem_of(r2.path))

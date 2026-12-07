@@ -42,7 +42,7 @@ highlighting in pkm-syntax, not here. See `CLAUDE.md` and the suite-level
 ## Current State
 
 **Current version:** see the top released entry in `doc/CHANGELOG.md` (canonical;
-**v1.85.0** as of this writing). All work happens directly on `dev`; `main` holds
+**v1.87.0** as of this writing). All work happens directly on `dev`; `main` holds
 periodic stable backups of `dev`, not an independently maintained release line.
 
 **Working features:**
@@ -185,7 +185,7 @@ form of [Semantic Versioning](https://semver.org/):
 
 ---
 
-## Shipped so far (v1.5.7 → v1.86.0)
+## Shipped so far (v1.5.7 → v1.87.0)
 
 *Compact thematic summary. `doc/CHANGELOG.md` is canonical for what each version
 changed; consult it rather than reconstructing detail here. Decisions from
@@ -301,6 +301,11 @@ shipped work that still constrain **pending** work are kept in
   (PRINCIPLES § Design rule 8, panel lifetime); tag suggestions ranked by
   association instead of raw co-occurrence. See § Requests from
   ferramentas-concursos (2026-10-21).
+- **v1.87.0 — two agents in one vault (2026-12-07).** Per-agent `by-<agent>`
+  tag; the "own author only" guard (`notes.author_guard`) under every API
+  writer that rewrites or destroys an agent's note; `annotate` and
+  `cite_source` need `by`; optional `model:` provenance. See § Requests from
+  ferramentas-concursos (two agents, 2026-12-07).
 
 **The eval loop is the ongoing driver:** each run against the real vault reports
 friction (a missing op, a discovery gap), which becomes the next increment.
@@ -1548,6 +1553,24 @@ shipped its cheap part in v1.86.0, and the rest is the evaluation below.
   heaviest Neovim-API surface), autocmd event additions/removals, and any
   change to `foldmethod=manual` / `matchadd` semantics (used in pkm-syntax's
   frontmatter folding and citation highlighting).
+
+## Requests from ferramentas-concursos (two agents, 2026-12-07)
+
+Filed in the consumer's `dev/doc/PEDIDOS-DEPENDENCIAS.md` (G1 of its
+`PLANO-GEMINI-ESTUDO`): Claude and Gemini write to the same vault; the guard must
+live in `pkm.api` because Gemini's client runs no hooks. **All six items shipped
+in v1.87.0** (CHANGELOG [1.87.0]): 1 per-agent tag + non-topical `by-*`; 2 the
+own-author guard (extended, same principle, to `set_title`, `set_source_meta`,
+`uncite`'s source, tag `rename` and `set_membership` remove); 3 `annotate`
+requires `by`, `append_body` refuses another agent's note, `cite` open; 4
+`cite_source` needs `by` to create; 5 `model:` accepted (check does not reject
+unknown fields); 6 `query('tag:by-<agent>')`. Out of scope as filed: separate
+vaults, authenticating `by`.
+
+**Open for the consumer to decide (not built):** whether graph maintenance that
+reaches the other agent's note — `merge` re-pointing citers' tokens, the
+`cites`/`cited_by` frontmatter updated by cite/rename/retitle — should also be
+gated; whether the vault-wide `rename_tag` and `run_action` should take `by`.
 
 ---
 

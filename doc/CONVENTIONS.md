@@ -231,10 +231,12 @@ and history stay legible to both the human and future assistants. The *when* and
 -   Filename marker `NNNN_<type>_By<Author>_<slug>.md` — for an assistant-created
     note in a vault **other than** the assistant's own. It is `By<Author>`, no
     hyphen (e.g. `0007_note_ByClaude_afo-audit.md`).
--   Tag `by-claude` — on every assistant-*created* note, in any vault including
-    its own.
--   Comment prefix `By Claude: ` — on every comment the assistant adds to a note
-    it did not author.
+-   Tag `by-<agent>` (`by-claude`, `by-gemini`) — on every agent-*created* note,
+    in any vault including its own. The agent name is one word of letters.
+-   Optional `model:` frontmatter field — the model that wrote the note
+    (`create(…, { by, model })`, v1.87.0).
+-   Comment prefix `By <Agent>: ` (`By Claude: `) — on every comment an agent adds
+    to a note it did not author (`annotate`, which requires `by`).
 
 **Changelog block.** Every note in the assistant's own vault ends with a short
 changelog the assistant maintains. Each entry names what was added, removed, or

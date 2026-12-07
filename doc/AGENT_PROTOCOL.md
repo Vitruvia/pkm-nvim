@@ -314,18 +314,40 @@ vaults; the frontmatter field and the tag are secondary signals.
    (`notes.create_new_note` with `by=`); it is **`By<Author>`, no hyphen**. In the
    assistant's *own* vault the marker is not required in the filename — writing
    elsewhere is the explicit act the marker guards.
-2. **Tag.** Every note the assistant *creates*, in **any** vault including its own,
-   carries the `by-claude` tag (lowercase-hyphen, per tag conventions). This is
-   the vault-wide, queryable signal of assistant authorship.
+2. **Tag.** Every note an agent *creates*, in **any** vault including its own,
+   carries its `by-<agent>` tag — `by-claude`, `by-gemini` (lowercase-hyphen, per
+   tag conventions; v1.87.0, before which every agent note got `by-claude`). This
+   is the vault-wide, queryable signal of authorship: `query('tag:by-gemini')`
+   lists one agent's notes. The agent name in `by` is one word of letters.
 3. **Frontmatter.** Creation also records the author in frontmatter (`author:`),
    as it does today. Secondary to the filename marker; may be stripped, so never
    the sole basis for a guard.
-4. **Comments.** Every comment the assistant adds to a note that is **not its
-   own** begins with `By Claude: `.
+4. **Comments.** Every comment an agent adds to a note that is **not its
+   own** begins with `By <Agent>: ` (`By Claude: `). `annotate` requires `by` and
+   signs with it — there is no default signer (v1.87.0).
 5. **Deletion guard.** `pkm.api`'s delete for assistant notes routes through
    `notes.agent_delete`, which refuses any note lacking the filename marker and
    **trashes** rather than hard-deletes. The user's own notes are never in this
    path.
+6. **Own author only (v1.87.0) — two agents in one vault.** A note carrying a
+   `By<Author>_` marker is rewritten, renamed, retyped, transposed, merged,
+   deleted, retitled or stripped of tags **only by a call whose `by` names that
+   same agent** (case-insensitive): `set_body`, `append_body`, `insert_section`
+   (either mode), `write_notes`/`write_notes_preview`, `delete`, `merge` (both
+   notes), `rename`, `set_title`, `set_source_meta`, `changetype`, `transpose`,
+   `uncite` (the source note), `tag`/`tag_note` with `remove` or `rename`, and
+   `set_membership(…, 'remove')`. A call with another agent, or with **no `by`**,
+   is refused (`ok = false`, the error names the note's author and the caller)
+   and writes nothing. So **always pass `by`** on every write. Toward the other
+   agent's notes you may read, `cite` (the edge — open to both), add a tag, and add
+   a signed block with `annotate(…, { by = '<you>' })` — nothing else. Notes with
+   no marker (the user's) keep the rules above. The guard is in `pkm.api` itself,
+   so it holds for a client that runs no hooks; `by` is declared, not proved — it
+   stops the honest mistake, and the consumer's before/after check answers for
+   the rest. Graph maintenance still reaches another agent's note as an edge: a
+   `cite`/`uncite`/rename/retitle updates the other side's `cites`/`cited_by`
+   frontmatter, and `merge` re-points the tokens of notes that cited the absorbed
+   one.
 
 **On assistant views that mirror a user view.** The draft proposed a `claude_`
 prefix on top-level assistant views, re-applied as the view hierarchy re-levels.
@@ -351,7 +373,10 @@ What is writable, and by what right.
   named heading — `append` or `replace`; `append_body` to add at the end;
   `set_body` to rewrite the whole prose. The frontmatter is preserved and the
   graph reconciled either way.)
-- **Your own notes:** write freely.
+- **Your own notes:** write freely — passing your `by` (§ 7.6).
+- **Another agent's note:** read and cite it; add to it only with `annotate`
+  (signed with your `by`). Never rewrite, delete, merge, rename or retype it — the
+  API refuses (§ 7.6).
 - **A user's note — adding content:** only with the user's permission for that
   act, always marked (`By Claude: …`), and placed at a section or note boundary
   rather than woven inline (§ 5.3). The mechanism is **`api.annotate`** (not

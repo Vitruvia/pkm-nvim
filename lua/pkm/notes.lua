@@ -22,6 +22,11 @@
 --   show_backlinks()                          → Show all notes linking to current note
 --   set_title()  → prompt for title, write to current buffer frontmatter (buffer-only)
 --   import_note()                             → Import external file into PKM structure
+--   agent_authored(path)                      → The By<Author> marker's agent, or nil
+--   agent_key(by)                             → Lower-case agent key, or nil + error
+--   authorship_tag(by) / is_authorship_tag(t) → The `by-<agent>` tag / test for one
+--   author_guard(path, by, action)            → nil, or the refusal when `by` is not
+--                                               the agent that authored the note
 -- =============================================================================
 local M = {}
 
@@ -229,6 +234,11 @@ function M.create_new_note(note_type, opts)
   -- from frontmatter that a careless edit could drop.
   local author_marker
   if type(opts.by) == 'string' and opts.by ~= '' then
+    local _, by_err = M.agent_key(opts.by)
+    if by_err then
+      vim.notify('[pkm] ' .. by_err, vim.log.levels.ERROR)
+      return nil
+    end
     author_marker = 'By' .. opts.by:sub(1, 1):upper() .. opts.by:sub(2)
     safe_title    = author_marker .. '_' .. safe_title
   end
@@ -257,15 +267,15 @@ function M.create_new_note(note_type, opts)
     frontmatter_data.author = opts.by:sub(1, 1):upper() .. opts.by:sub(2)
   end
 
-  -- Seeded tags (relative note), plus the by-claude authorship tag on an
-  -- agent-created note, so authorship is queryable vault-wide
-  -- (AGENT_PROTOCOL.md § 7) — matching the headless write_new_note, so the
-  -- interactive and programmatic create paths cannot drift. Both go through
-  -- pkm.tags.plan, so the result is normalised and de-duplicated.
+  -- Seeded tags (relative note), plus the by-<agent> authorship tag on an
+  -- agent-created note (`by-claude`, `by-gemini`), so authorship is queryable
+  -- vault-wide (AGENT_PROTOCOL.md § 7) — matching the headless write_new_note,
+  -- so the interactive and programmatic create paths cannot drift. Both go
+  -- through pkm.tags.plan, so the result is normalised and de-duplicated.
   local seed_tags = {}
   if type(opts.tags) == "table" then vim.list_extend(seed_tags, opts.tags) end
-  if type(opts.by) == "string" and opts.by ~= '' then
-    seed_tags[#seed_tags + 1] = 'by-claude'
+  if author_marker then
+    seed_tags[#seed_tags + 1] = M.authorship_tag(opts.by)
   end
   if #seed_tags > 0 then
     local seeded = require('pkm.tags').plan({}, { add = seed_tags })
@@ -330,13 +340,16 @@ end
 --- buffer opened, no notice. The type is required (there is no picker); a nil
 --- title means an unnamed note. An agent author (`by`) is stamped three ways per
 --- `doc/AGENT_PROTOCOL.md` § 7: the `By<Author>` filename marker, the `author`
---- frontmatter field, and the queryable `by-claude` tag.
+--- frontmatter field, and the queryable `by-<agent>` tag (`by-claude`,
+--- `by-gemini`). `by` must be one word of letters (see `agent_key`), so the
+--- marker it makes is one `agent_authored` reads back. `model` (v1.87.0) is
+--- optional provenance — the model that wrote the note — kept in a `model:`
+--- frontmatter field.
 ---
 --- (Follow-up: migrate `create_new_note` to delegate its write here, so the
---- interactive `by=` path also stamps the by-claude tag and the two paths cannot
---- drift. Deferred only to avoid an anchor-fragile edit this pass.)
+--- two paths cannot drift. Deferred only to avoid an anchor-fragile edit.)
 ---@param note_type string  "note" | "agg" | "bib"
----@param opts table|nil  { title?, by?, tags?, body?, source_author?, source_type? }
+---@param opts table|nil  { title?, by?, model?, tags?, body?, source_author?, source_type? }
 ---                       `body` is a string or list of lines; the note is born
 ---                       populated, and citation tokens in it are reconciled.
 ---@return string|nil filepath  Absolute path, or nil on error
@@ -354,6 +367,8 @@ function M.write_new_note(note_type, opts)
 
   local author
   if type(opts.by) == 'string' and opts.by ~= '' then
+    local _, by_err = M.agent_key(opts.by)
+    if by_err then return nil, by_err end
     author     = opts.by:sub(1, 1):upper() .. opts.by:sub(2)
     safe_title = 'By' .. author .. '_' .. safe_title
   end
@@ -371,13 +386,16 @@ function M.write_new_note(note_type, opts)
     or "note"
   local frontmatter_data = { title = title ~= "" and title or "Unnamed Note" }
   if author then frontmatter_data.author = author end
+  if type(opts.model) == 'string' and opts.model ~= '' then
+    frontmatter_data.model = opts.model
+  end
 
-  -- Seeded tags, plus the by-claude authorship tag on an agent-created note, so
+  -- Seeded tags, plus the by-<agent> authorship tag on an agent-created note, so
   -- authorship is queryable vault-wide, not only legible in the filename. Both
   -- go through pkm.tags.plan, so the result is normalised and de-duplicated.
   local seed = {}
   if type(opts.tags) == "table" then vim.list_extend(seed, opts.tags) end
-  if author then seed[#seed + 1] = 'by-claude' end
+  if author then seed[#seed + 1] = M.authorship_tag(author) end
   if #seed > 0 then
     local planned = require('pkm.tags').plan({}, { add = seed })
     if #planned > 0 then frontmatter_data.tags = planned end
@@ -562,15 +580,22 @@ end
 --- — never woven inline. It writes only the assistant's own block and never
 --- touches what the user wrote; frontmatter is preserved and the graph reconciled
 --- (it delegates to write_section / write_body, so it also refuses behind an
---- unsaved buffer).
+--- unsaved buffer). `opts.by` is **required** (v1.87.0): with two agents in one
+--- vault, a default signer would sign one agent's comment with the other's name.
 ---@param path string  Absolute note path
 ---@param content string|string[]  the comment body
----@param opts table|nil  { heading?: string, by?: string }
+---@param opts table  { by: string, heading?: string }
 ---@return boolean ok
 ---@return string|nil err
 function M.annotate(path, content, opts)
   opts = opts or {}
-  local by     = (type(opts.by) == 'string' and opts.by ~= '') and opts.by or 'Claude'
+  if opts.by == nil or opts.by == '' then
+    return false, "annotate needs by = '<agent>' — the name that signs the comment "
+      .. "(e.g. { by = 'claude' } or { by = 'gemini' })"
+  end
+  local _, by_err = M.agent_key(opts.by)
+  if by_err then return false, by_err end
+  local by     = opts.by
   local author = by:sub(1, 1):upper() .. by:sub(2)
 
   local lines = to_lines(content)
@@ -672,7 +697,9 @@ function M.merge_notes(survivor_path, absorbed_path, opts)
   -- 4. Union the absorbed note's topical tags into the survivor (best-effort).
   if abs_entry and type(abs_entry.tags) == 'table' then
     local add = {}
-    for _, t in ipairs(abs_entry.tags) do if t ~= 'by-claude' then add[#add + 1] = t end end
+    for _, t in ipairs(abs_entry.tags) do
+      if not M.is_authorship_tag(t) then add[#add + 1] = t end
+    end
     if #add > 0 then
       pcall(function() require('pkm.tags').write_note_tags(survivor_path, { add = add }) end)
     end
@@ -709,6 +736,67 @@ function M.agent_authored(path)
   local name_part = stem:match('^%d+_%a+_(.+)$')
   if not name_part then return nil end
   return name_part:match('^By(%u%a*)_')
+end
+
+--- The canonical (lower-case) key of a declared agent name, for comparing a
+--- call's `by` with a note's author. An agent name is one word of letters —
+--- the shape `agent_authored` can read back out of a `By<Author>_` marker; a
+--- name with a digit, a space or a hyphen would make a marker that reads as no
+--- author at all, silently unguarding the note.
+---@param by any  the declared agent name
+---@return string|nil key  e.g. 'claude', or nil when `by` is absent or malformed
+---@return string|nil err  why a present `by` was refused
+function M.agent_key(by)
+  if by == nil or by == '' then return nil end
+  if type(by) ~= 'string' or not by:match('^%a+$') then
+    return nil, string.format("invalid by = %s: an agent name is one word of "
+      .. "letters, e.g. 'claude' or 'gemini'", vim.inspect(by))
+  end
+  return by:lower()
+end
+
+--- The authorship tag for an agent: `by-<agent>`, lower case (`by-claude`,
+--- `by-gemini`).
+---@param by string  the agent name (any case)
+---@return string
+function M.authorship_tag(by)
+  return 'by-' .. tostring(by):lower()
+end
+
+--- Whether a tag is an authorship tag (`by-<agent>`) rather than a topical one.
+--- Relatedness, duplicate detection and merge's tag union skip these: they ride
+--- every note an agent writes and say nothing about its subject.
+---@param tag any
+---@return boolean
+function M.is_authorship_tag(tag)
+  return type(tag) == 'string' and tag:match('^by%-%a+$') ~= nil
+end
+
+--- The "own author only" guard (v1.87.0). A note an agent authored (a
+--- `By<Author>_` filename marker) may be rewritten, renamed, retyped, moved,
+--- merged, deleted or stripped of tags only by a call that declares the SAME
+--- agent as `by` (case-insensitive). Two agents share one vault, and the other
+--- agent's client runs no hooks — so the rule lives here, under every API
+--- writer, not in a caller's settings. A note with no marker (a human's) is not
+--- this guard's business: nil, today's rules apply. `by` is declared, not proved;
+--- this stops the honest mistake, and the consumer's before/after comparison of
+--- the vault answers for the rest.
+---@param path string  the note about to be changed
+---@param by any  the agent the call declares (opts.by)
+---@param action string  what the call does, for the message ('rewrite', 'delete', …)
+---@return string|nil err  nil when the call may proceed
+function M.author_guard(path, by, action)
+  local author = M.agent_authored(path)
+  if not author then return nil end
+  local key, by_err = M.agent_key(by)
+  if by_err then return by_err end
+  if key == author:lower() then return nil end
+  local caller = key and string.format("by '%s'", key)
+    or "with no by (pass { by = '<agent>' } — the agent making the call)"
+  return string.format("refusing to %s %s: it was authored by agent '%s' and this "
+    .. "call is %s. Only its author may %s it; to add to another agent's note, "
+    .. "use annotate(…, { by = '<you>' }), and cite it freely",
+    action, vim.fn.fnamemodify(path, ':t'), author:lower(), caller, action)
 end
 
 --- Delete a note **on an agent's behalf**, refusing any note no agent authored.

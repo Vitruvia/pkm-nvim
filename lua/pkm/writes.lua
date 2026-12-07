@@ -3,7 +3,8 @@
 --              all-or-nothing, history
 -- =============================================================================
 -- Dependencies : pkm.yaml, pkm.citations, pkm.index, pkm.bufsync,
---                pkm.instances, pkm.timestamp, pkm (config.root_path)
+--                pkm.instances, pkm.timestamp, pkm (config.root_path),
+--                pkm.notes (author_guard)
 -- Consumed by  : pkm.api (write_notes, write_notes_preview, set_body with opts,
 --                file_sha)
 --
@@ -259,12 +260,20 @@ end
 --- changes here or in another registered Neovim session. Any failure stops the
 --- batch before the first write (`ok = false`, `written = 0`). A failure while
 --- writing restores the notes already written (`rolled_back = true`).
+---
+--- An agent-authored note (`By<Author>_` marker) passes the check only when
+--- `opts.by` names that same agent (v1.87.0, `notes.author_guard`) — so the
+--- batch refuses, before any write, to rewrite another agent's note, and a
+--- dry run reports the same refusal. The `'claude'` default of `by` is only the
+--- name recorded in the history of an unmarked (human) note; it never passes
+--- the guard on an agent's note.
 ---@param entries table[]  { path, body? | content?, expected_sha? }
 ---@param opts table|nil   { dry_run?, by? (default 'claude'), history? (default true), timeout? }
 ---@return table  { ok, dry_run, by, written, unchanged, notes = [{ path, changed, diff,
 ---                 sha_before, sha_after?, error? }], history?, error?, rolled_back? }
 function M.apply(entries, opts)
   opts = opts or {}
+  local declared = opts.by
   local by = opts.by or 'claude'
   local res = { ok = false, dry_run = opts.dry_run == true, by = by, written = 0, unchanged = 0, notes = {} }
   if type(entries) ~= 'table' or #entries == 0 then
@@ -280,6 +289,9 @@ function M.apply(entries, opts)
       local k = p.path:gsub('\\', '/'):lower()
       if seen[k] and not p.error then p.error = 'the same note appears twice in the batch' end
       seen[k] = true
+      if not p.error then
+        p.error = require('pkm.notes').author_guard(p.path, declared, 'rewrite')
+      end
     end
     plans[i] = p
     res.notes[i] = { path = p.path, changed = p.changed, diff = p.diff,

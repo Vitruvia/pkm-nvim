@@ -46,7 +46,7 @@ local u = api.create('note', { title = 'UserNote',
 check("the user note was created without an author marker",
   u.ok and u.author == nil and u.filename:find('ByClaude', 1, true) == nil, vim.inspect(u))
 
-local a1 = api.annotate(u.path, 'a first observation')
+local a1 = api.annotate(u.path, 'a first observation', { by = 'claude' })
 check("annotate returns ok", a1.ok, vim.inspect(a1))
 check("the block carries the By Claude: marker",
   file_has(u.path, 'By Claude: a first observation'),
@@ -64,7 +64,7 @@ check("annotate with by='assistant' marks By Assistant:",
   a2.ok and file_has(u.path, 'By Assistant: from another agent'), vim.inspect(lines_of(u.path)))
 
 print("\n== annotate into a named section lands inside that section ==")
-local a3 = api.annotate(u.path, 'note-scoped remark', { heading = 'Notes' })
+local a3 = api.annotate(u.path, 'note-scoped remark', { heading = 'Notes', by = 'claude' })
 check("annotate into 'Notes' returns ok", a3.ok, vim.inspect(a3))
 check("the remark is marked and sits under the Notes heading, after the user line",
   (function()
@@ -81,7 +81,7 @@ check("the remark is marked and sits under the Notes heading, after the user lin
 print("\n== a citation token inside an annotation is reconciled into the graph ==")
 local other = api.create('note', { title = 'Cited', by = 'claude' })
 check("a target note exists", other.ok)
-local a4 = api.annotate(u.path, string.format('see also [note[%04d]]', other.number))
+local a4 = api.annotate(u.path, string.format('see also [note[%04d]]', other.number), { by = 'claude' })
 check("annotate with a citation token returns ok", a4.ok, vim.inspect(a4))
 check("the user note now cites the target (graph reconciled)", (function()
   local e = require('pkm.index').get(u.path)
@@ -91,7 +91,7 @@ check("the user note now cites the target (graph reconciled)", (function()
 end)(), 'expected the citation token present after annotate')
 
 print("\n== guards ==")
-check("empty content is refused", not api.annotate(u.path, '').ok)
+check("empty content is refused", not api.annotate(u.path, '', { by = 'claude' }).ok)
 check("annotating a missing note is refused", not api.annotate('/no/such/note.md', 'x').ok)
 
 print("")
