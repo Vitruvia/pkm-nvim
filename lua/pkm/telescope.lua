@@ -20,12 +20,6 @@ local M = {}
 
 local utils = require('pkm.utils')
 
--- These are live SEARCH pickers: a `tag:` typed key-by-key must narrow the list
--- as a contiguous substring rather than vanish until the tag is spelled in full.
--- Saved-view evaluation keeps `tag:` exact and never passes this. Read-only, so
--- one shared table is reused across every keystroke and note.
-local SEARCH_EVAL = { tag_substring = true }
-
 -- The note-type filter cycle for the browse picker's <C-t> (false = all types).
 -- Mirrors the sidebar's <C-t> cycle (views.lua TYPE_CYCLE) so filtering to
 -- journal / scratchpad works the same way from the pop-up-less browse pickers.
@@ -80,9 +74,9 @@ end
 
 --- Core live filter-as-you-type picker used by browse() and browse_paths().
 --- Items are sorted by type then title (journals newest first) at open time;
---- the fn re-evaluates the prompt as a filter.lua expression on every
---- keystroke. Falls back to an any-predicate when the expression is incomplete
---- (e.g. mid-typing "AND").
+--- every keystroke re-runs `filter.search`, which reads the prompt as a filter
+--- expression and lists the best matches first. That opening order breaks ties
+--- and is what an empty prompt shows.
 ---
 --- `<Tab>` marks notes and `<C-a>` runs a bulk action over them (or over
 --- everything the prompt leaves listed, when nothing is marked). Since this one
@@ -129,17 +123,10 @@ local function live_picker(title, entries, seed, presorted, on_cycle, type_idx, 
     finder = t.finders.new_dynamic {
       fn = function(prompt)
         -- The <C-t> note-type filter (active_type) is applied on TOP of the
-        -- prompt, always — including when the prompt is empty. parse_prompt
-        -- returns nil for an empty prompt and never errors mid-keystroke.
-        local tree = filter.parse_prompt(prompt)
-        local out = {}
-        for _, item in ipairs(all_items) do
-          if passes_type(item.entry.note_type, type_idx)
-          and (not tree or filter.eval(tree, item.entry, SEARCH_EVAL)) then
-            out[#out + 1] = item
-          end
-        end
-        return out
+        -- prompt, always — including when the prompt is empty.
+        return filter.search(prompt, all_items, function(item)
+          return passes_type(item.entry.note_type, type_idx) and item.entry or nil
+        end)
       end,
       entry_maker = function(item)
         return { value = item.path, display = item.display, ordinal = item.ordinal }

@@ -1,9 +1,9 @@
 -- =============================================================================
 -- pkm.filter — Filter expression parser and evaluator
 -- =============================================================================
--- Dependencies : none
+-- Dependencies : pkm.utils (fold)
 -- Consumed by  : pkm.export (match_file, collect_files),
---                pkm.views, pkm.telescope, pkm.ui
+--                pkm.views, pkm.telescope, pkm.ui, pkm.api
 --
 -- Implements a small boolean filter language over note fields.
 -- All matching is case-insensitive. Tag matching via the tag: field is EXACT
@@ -12,6 +12,10 @@
 -- `glorious parmeggiano`). The live search pickers pass `eval`'s
 -- `opts.tag_substring` to relax tag: to that same contiguous substring while
 -- typing; saved-view evaluation does not, so a view's tag: stays exact.
+--
+-- The live pickers go through `search`, which also ignores accents, reads
+-- adjacent words as an implicit AND (`metas 2026`), and orders the matches by
+-- relevance. None of that applies to parse()/eval() as saved views use them.
 --
 -- Grammar:
 --   expr      = and_expr (OR and_expr)*
@@ -52,14 +56,61 @@
 -- Public API:
 --   parse(expr)        → tree, nil  |  nil, error_string
 --   parse_prompt(expr) → tree | nil  — lenient parse for a live (as-you-type)
---                        prompt; never errors mid-keystroke
---   eval(tree, note)   → boolean
+--                        prompt; never errors mid-keystroke; adjacent terms
+--                        are AND-ed
+--   eval(tree, note, opts?) → boolean
+--   relevance(note, needle) → integer, how well a title/filename matches
+--   search(prompt, items, note_of?) → the matching items, best first
 --   tag_sets(tree)     → the tag sets satisfying the expression, with the
 --                        conditions no tag can reach — pure
 --   from_legacy(tbl)   → tree | nil  (converts {tags_any, tags_all, title, text})
 -- =============================================================================
 
 local M = {}
+
+local fold = require('pkm.utils').fold
+
+-- =============================================================================
+-- SECTION: Folded text (case- and accent-insensitive comparison)
+-- =============================================================================
+--
+-- Folding a note's body on every keystroke would be the whole cost of a search,
+-- so each note is folded once. The copies live here, keyed weakly by the note
+-- table, rather than on the index entry: entries are handed out by pkm.api and
+-- must not grow internal fields. A re-indexed note is a new table; the source
+-- strings are compared too, in case a caller edits a note in place.
+
+local _folded = setmetatable({}, { __mode = 'k' })
+
+--- The folded title / filename / tags of a note (body on demand, see below).
+---@param note table
+---@return table  { title, filename, tags = string[], body? }
+local function folded(note)
+  local f = _folded[note]
+  if f and f.src_title == note.title and f.src_filename == note.filename
+      and f.src_body == note.body and f.src_tags == note.tags then
+    return f
+  end
+  f = {
+    src_title = note.title, src_filename = note.filename,
+    src_body  = note.body,  src_tags     = note.tags,
+    title     = fold(note.title),
+    filename  = fold(note.filename or vim.fn.fnamemodify(note.path or '', ':t:r')),
+    tags      = {},
+  }
+  for i, t in ipairs(note.tags or {}) do f.tags[i] = fold(t) end
+  _folded[note] = f
+  return f
+end
+
+--- The folded body of a note, computed the first time a search reaches it.
+---@param note table
+---@return string
+local function folded_body(note)
+  local f = folded(note)
+  if not f.body then f.body = fold(note.body_lower or note.body) end
+  return f.body
+end
 
 -- =============================================================================
 -- SECTION: Lexer
@@ -189,6 +240,23 @@ local function tokenize(expr)
   return tokens, nil
 end
 
+--- Insert the AND a reader assumes between two adjacent terms, so that
+--- `metas 2026` and `metas tag:plano` mean "both".
+---@param tokens table
+---@return table
+local function join_adjacent(tokens)
+  local ends   = { PRED = true, RPAREN = true }
+  local starts = { PRED = true, LPAREN = true, NOT = true }
+  local out = {}
+  for i, tok in ipairs(tokens) do
+    if i > 1 and ends[tokens[i - 1].type] and starts[tok.type] then
+      out[#out + 1] = { type = 'AND' }
+    end
+    out[#out + 1] = tok
+  end
+  return out
+end
+
 -- =============================================================================
 -- SECTION: Parser (recursive descent)
 -- =============================================================================
@@ -282,7 +350,9 @@ end
 ---@param expr string
 ---@return table|nil tree
 ---@return string|nil err
-function M.parse(expr)
+---@param opts table|nil  { implicit_and = boolean } — AND adjacent terms
+---                        instead of rejecting them (live prompts only)
+function M.parse(expr, opts)
   if type(expr) ~= 'string' or expr:match('^%s*$') then
     return nil, "filter expression must be a non-empty string"
   end
@@ -291,6 +361,7 @@ function M.parse(expr)
   if not tokens then
     return nil, lex_err
   end
+  if opts and opts.implicit_and then tokens = join_adjacent(tokens) end
 
   local tree, result = parse_expr(tokens, 1)
   if not tree then
@@ -310,6 +381,8 @@ end
 --- The single rule every live picker shares, so it lives in one place:
 ---   empty / whitespace  → nil    (the caller reads nil as "match everything")
 ---   parseable expression → the AST from M.parse()
+---   adjacent terms       → AND-ed: `metas 2026` finds "Metas para 2026"
+---                          (quote a phrase to match it exactly)
 ---   unparseable / partial (mid-typing "AND", an unclosed paren) → a bare
 ---                          any-predicate over the raw text
 ---
@@ -320,12 +393,36 @@ end
 ---@return table|nil tree
 function M.parse_prompt(prompt)
   if type(prompt) ~= 'string' or prompt:match('^%s*$') then return nil end
-  return M.parse(prompt) or { type = 'PRED', field = 'any', value = prompt }
+  return M.parse(prompt, { implicit_and = true })
+    or { type = 'PRED', field = 'any', value = prompt }
 end
 
 -- =============================================================================
 -- SECTION: Public API — eval
 -- =============================================================================
+
+--- One non-`type:` predicate, compared on folded text (see M.eval, opts.fold).
+---@param pred table
+---@param note table
+---@param opts table
+---@return boolean
+local function eval_folded(pred, note, opts)
+  local val, f, field = fold(pred.value), folded(note), pred.field
+  local any = field == 'any'
+
+  if (any or field == 'title') and f.title:find(val, 1, true) then return true end
+  if (any or field == 'filename') and f.filename:find(val, 1, true) then return true end
+  if any or field == 'tag' then
+    for _, t in ipairs(f.tags) do
+      if t == val then return true end
+      if (any or opts.tag_substring) and t:find(val, 1, true) then return true end
+    end
+  end
+  if any or field == 'text' then
+    return folded_body(note):find(val, 1, true) ~= nil
+  end
+  return false
+end
 
 --- Evaluate a parsed filter tree against a note data table.
 --- Returns true if the note satisfies all constraints in the tree.
@@ -351,10 +448,16 @@ end
 ---
 ---@param tree table   AST node produced by M.parse()
 ---@param note table   Note data table
----@param opts table|nil  { tag_substring = boolean }
+--- `opts.fold` additionally ignores accents, in every field but `type:`. Live
+--- search only, for the same reason: a view's meaning must not shift.
+---
+---@param opts table|nil  { tag_substring = boolean, fold = boolean }
 ---@return boolean
 function M.eval(tree, note, opts)
   if tree.type == 'PRED' then
+    if opts and opts.fold and tree.field ~= 'type' then
+      return eval_folded(tree, note, opts)
+    end
     local val = tree.value:lower()
 
     if tree.field == 'tag' then
@@ -412,6 +515,150 @@ function M.eval(tree, note, opts)
   end
 
   return false
+end
+
+-- =============================================================================
+-- SECTION: Public API — relevance and search
+-- =============================================================================
+
+--- Relevance of one note to a folded needle, by its title and filename. Clear
+--- tiers, strongest first: an exact title (100), a title prefix (70), a
+--- word-boundary hit mid-title (50), a substring mid-word (35), then a filename
+--- prefix (25) / substring (15). A small bonus rewards an earlier position within
+--- a tier; a matching tag boosts (exact +15, partial +5) — but tags only lift a
+--- note already matched by its title or filename. Returns 0 when neither matches.
+--- Shared by the live pickers (`search`) and `pkm.api.find`.
+---@param note   table
+---@param needle string  Already folded (`utils.fold`)
+---@return integer
+function M.relevance(note, needle)
+  local f  = folded(note)
+  local ti = f.title:find(needle, 1, true)
+  local fi = f.filename:find(needle, 1, true)
+
+  local score
+  if f.title == needle then
+    score = 100
+  elseif ti == 1 then
+    score = 70
+  elseif ti and f.title:sub(ti - 1, ti - 1):match('%W') then
+    score = 50
+  elseif ti then
+    score = 35
+  elseif fi == 1 then
+    score = 25
+  elseif fi then
+    score = 15
+  else
+    return 0
+  end
+
+  if ti and ti > 1 then
+    score = score + math.max(0, 8 - math.floor((ti - 1) / 5))
+  end
+  for _, t in ipairs(f.tags) do
+    if t == needle then
+      score = score + 15
+    elseif t:find(needle, 1, true) then
+      score = score + 5
+    end
+  end
+  return score
+end
+
+--- The folded terms a match should be ranked by: every non-negated `any:`,
+--- `title:` or `filename:` value. `tag:`, `type:` and `text:` select notes
+--- without saying which of them is the better answer, so they rank nothing.
+---@param tree table
+---@param out  table[]|nil
+---@return table[]  { { field = string, value = string }, … }
+local function ranking_terms(tree, out)
+  out = out or {}
+  if tree.type == 'PRED' then
+    if tree.field == 'any' or tree.field == 'title' or tree.field == 'filename' then
+      out[#out + 1] = { field = tree.field, value = fold(tree.value) }
+    end
+  elseif tree.type ~= 'NOT' then
+    for _, arg in ipairs(tree.args) do ranking_terms(arg, out) end
+  end
+  return out
+end
+
+--- Score one matching note over all ranking terms.
+---@param note   table
+---@param terms  table[]  ranking_terms() result
+---@param phrase string|nil  The terms in typed order, when there are several
+---@return integer
+local function search_score(note, terms, phrase)
+  local f, total = folded(note), 0
+  for _, term in ipairs(terms) do
+    local s = M.relevance(note, term.value)
+    if s == 0 and term.field == 'any' then
+      -- Below every title/filename tier: a tag hit, then a body-only hit.
+      for _, t in ipairs(f.tags) do
+        if t == term.value then s = 10 break end
+        if t:find(term.value, 1, true) then s = 8 end
+      end
+      if s == 0 and folded_body(note):find(term.value, 1, true) then s = 1 end
+    end
+    total = total + s
+  end
+  if phrase and f.title:find(phrase, 1, true) then total = total + 100 end
+  return total
+end
+
+local SEARCH_EVAL = { tag_substring = true, fold = true }
+
+--- The live search every note picker runs: filter `items` by a typed prompt and
+--- put the best matches first. Accents are ignored, adjacent words are AND-ed,
+--- and `tag:` matches a partial tag (see parse_prompt / eval). A title match
+--- outranks a filename, tag or body match, so `metas` lists "Metas para 2026"
+--- before the notes that merely mention the word.
+---
+--- Ties keep the order of `items`, and so does a prompt with nothing to rank by
+--- (empty, or only `tag:` / `type:` / `text:`).
+---@param prompt  string|nil
+---@param items   table[]
+---@param note_of (fun(item: table): table|nil)|nil  The note behind an item
+---               (default: the item itself). Return nil to leave an item out,
+---               whatever the prompt — a type filter, a note no longer indexed
+---@return table[]
+function M.search(prompt, items, note_of)
+  note_of = note_of or function(item) return item end
+
+  local tree = M.parse_prompt(prompt)
+  if not tree then
+    return vim.tbl_filter(function(item) return note_of(item) ~= nil end, items)
+  end
+
+  local terms = ranking_terms(tree)
+  local phrase
+  if #terms > 1 then
+    local words = {}
+    for i, term in ipairs(terms) do words[i] = term.value end
+    phrase = table.concat(words, ' ')
+  end
+
+  local hits = {}
+  for i, item in ipairs(items) do
+    local note = note_of(item)
+    if note and M.eval(tree, note, SEARCH_EVAL) then
+      hits[#hits + 1] = {
+        item = item, pos = i, score = search_score(note, terms, phrase),
+      }
+    end
+  end
+
+  if #terms > 0 then
+    table.sort(hits, function(a, b)
+      if a.score ~= b.score then return a.score > b.score end
+      return a.pos < b.pos
+    end)
+  end
+
+  local out = {}
+  for i, hit in ipairs(hits) do out[i] = hit.item end
+  return out
 end
 
 -- =============================================================================

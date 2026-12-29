@@ -88,50 +88,38 @@ local function is_authorship_tag(tag)
   return require('pkm.notes').is_authorship_tag(tag)
 end
 
--- Relevance of one index entry to a folded search needle, for ordering find /
--- find_all results best-first instead of in the index's iteration order. Clear
--- tiers, strongest first: an exact title (100), a title prefix (70), a
--- word-boundary hit mid-title (50), a substring mid-word (35), then a filename
--- prefix (25) / substring (15). A small bonus rewards an earlier position within
--- a tier; a matching tag boosts (exact +15, partial +5) — but tags only lift a
--- note already matched by its title or filename, they never make one a match on
--- their own (that is the tag list's job). Recency is the caller's tiebreaker, not
--- part of the score. Returns 0 when neither title nor filename matches.
+-- The words of a folded needle.
+local function words_of(needle)
+  return vim.split(vim.trim(needle), '%s+')
+end
+
+-- Every word of the needle occurs in the folded text, in any order.
+local function has_words(text, words)
+  for _, w in ipairs(words) do
+    if not text:find(w, 1, true) then return false end
+  end
+  return true
+end
+
+-- Relevance of one index entry to a folded needle (tiers: filter.relevance).
+-- When the needle is not there as typed but each of its words is, the note still
+-- matches at half its words' average, so "metas 2026" reaches "Metas para 2026"
+-- and a title holding the literal phrase stays ahead of it. Recency is the
+-- caller's tiebreaker. Returns 0 when title and filename do not match.
 local function score_note(entry, needle)
-  local title = fold(entry.title or '')
-  local fname = fold(entry.filename or vim.fn.fnamemodify(entry.path or '', ':t:r'))
-  local ti    = title:find(needle, 1, true)
-  local fi    = fname:find(needle, 1, true)
+  local relevance = require('pkm.filter').relevance
+  local score = relevance(entry, needle)
+  if score > 0 then return score end
 
-  local score
-  if title == needle then
-    score = 100
-  elseif ti == 1 then
-    score = 70
-  elseif ti and title:sub(ti - 1, ti - 1):match('%W') then
-    score = 50
-  elseif ti then
-    score = 35
-  elseif fi == 1 then
-    score = 25
-  elseif fi then
-    score = 15
-  else
-    return 0
+  local words = words_of(needle)
+  if #words < 2 then return 0 end
+  local total = 0
+  for _, w in ipairs(words) do
+    local s = relevance(entry, w)
+    if s == 0 then return 0 end
+    total = total + s
   end
-
-  if ti and ti > 1 then
-    score = score + math.max(0, 8 - math.floor((ti - 1) / 5))
-  end
-  for _, t in ipairs(entry.tags or {}) do
-    local ft = fold(t)
-    if ft == needle then
-      score = score + 15
-    elseif ft:find(needle, 1, true) then
-      score = score + 5
-    end
-  end
-  return score
+  return math.max(1, math.floor(total / #words / 2))
 end
 
 -- Score the matching entries and return them best-first: relevance, then recency
@@ -200,10 +188,10 @@ end
 -- The unique tags matching the needle, ordered by relevance: an exact tag first,
 -- then a prefix match, then alphabetical.
 local function ranked_tags(entries, needle)
-  local seen, tags = {}, {}
+  local seen, tags, words = {}, {}, words_of(needle)
   for _, e in ipairs(entries) do
     for _, t in ipairs(e.tags or {}) do
-      if not seen[t] and fold(t):find(needle, 1, true) then
+      if not seen[t] and has_words(fold(t), words) then
         seen[t] = true
         tags[#tags + 1] = t
       end
@@ -1030,7 +1018,8 @@ end
 --- Find where a subject lives — across views, tags, and note titles at once —
 --- so a subject that is a *view* rather than a tag is not missed, and an
 --- accented or full-form tag is reached from an abbreviation or plain term.
---- Case- and accent-insensitive substring match. This is the first call to make
+--- Case- and accent-insensitive substring match; several words match in any order
+--- and need not be adjacent. This is the first call to make
 --- for "where are the notes about X"; a bare `query('tag:x')` that comes back
 --- empty is ambiguous, and this disambiguates it. `notes` are **relevance-ranked**
 --- (each carries its `score`, best first: exact title > prefix > word-boundary >
@@ -1042,10 +1031,11 @@ function M.find(term)
     return { ok = false, error = 'no search term' }
   end
   local needle = fold(term)
+  local words  = words_of(needle)
 
   local views = {}
   for _, name in ipairs(require('pkm.views').list()) do
-    if fold(name):find(needle, 1, true) then views[#views + 1] = name end
+    if has_words(fold(name), words) then views[#views + 1] = name end
   end
 
   local all   = require('pkm.index').get_all()

@@ -64,11 +64,10 @@ local M = {}
 local utils = require('pkm.utils')
 local panel = require('pkm.panel')
 
--- The note-listing pickers here are live SEARCH surfaces: a `tag:` typed
--- key-by-key must narrow as a contiguous substring, not vanish until the tag is
--- complete. Passed to filter.eval in the finders below. View EVALUATION
--- (match_all/count_*/match_set) never passes it — there `tag:` stays exact.
-local SEARCH_EVAL = { tag_substring = true }
+-- The note-listing pickers here are live SEARCH surfaces and go through
+-- `filter.search` (partial tags, accents ignored, best match first). View
+-- EVALUATION (match_all/count_*/match_set) calls filter.eval directly, where
+-- `tag:` stays exact.
 
 -- =============================================================================
 -- SECTION: State
@@ -1463,9 +1462,9 @@ local function telescope_view_picker(name, paths, invocation_win, invocation_was
         local filter = require('pkm.filter')
         local tree   = filter.parse_prompt(prompt)   -- nil = match everything
         local raw    = prompt:lower()
-        local filtered = {}
+        local filtered, notes = {}, {}
         for _, e in ipairs(entries) do
-          local keep
+          local keep = false
           if e.is_subview then
             -- Subview rows are structural (views, not notes): show them only
             -- when no type filter is active (a type filter means "show me notes
@@ -1479,14 +1478,15 @@ local function telescope_view_picker(name, paths, invocation_win, invocation_was
               keep = e.display:lower():find(raw, 1, true) ~= nil
             end
           else
-            local note = index.get(e.value)
-            keep = note ~= nil
-              and type_passes(note.note_type, active_type)
-              and (tree == nil or filter.eval(tree, note, SEARCH_EVAL))
+            notes[#notes + 1] = e
           end
           if keep then filtered[#filtered + 1] = e end
         end
-        return filtered
+        -- Notes follow the subviews, best match first.
+        return vim.list_extend(filtered, filter.search(prompt, notes, function(e)
+          local note = index.get(e.value)
+          return note and type_passes(note.note_type, active_type) and note or nil
+        end))
       end,
       entry_maker = function(e) return e end,
     }),
@@ -1679,22 +1679,15 @@ local function float_view_picker(name, paths, invocation_win, invocation_was_sid
   local function render()
     local sorted, filtered_children = all_sorted, children
     if filter_query and filter_query ~= '' then
-      local filter = require('pkm.filter')
-      local tree   = filter.parse_prompt(filter_query)   -- non-nil here
       local needle = filter_query:lower()
-      local fc, fp = {}, {}
+      local fc     = {}
       -- Subview rows are views, not notes: narrow them by name substring, as
-      -- before; the notes go through the full filter.lua expression.
+      -- before; the notes go through the shared live search, best match first.
       for _, c in ipairs(children) do
         if c:lower():find(needle, 1, true) then fc[#fc + 1] = c end
       end
-      -- A whitespace-only query parses to nil (match everything); guard so
-      -- filter.eval is never handed a nil tree.
-      for _, p in ipairs(all_sorted) do
-        local e = index.get(p)
-        if e and (not tree or filter.eval(tree, e, SEARCH_EVAL)) then fp[#fp + 1] = p end
-      end
-      filtered_children, sorted = fc, fp
+      filtered_children = fc
+      sorted = require('pkm.filter').search(filter_query, all_sorted, index.get)
     end
 
     -- The <C-t> note-type filter is applied on top of the / filter. A specific
@@ -2047,15 +2040,9 @@ local function telescope_views_tree_picker(mode, invocation_win, invocation_was_
       prompt_title = string.format('Browse All Notes  (%d)  ?  help', #items),
       finder = finders.new_dynamic({
         fn = function(prompt)
-          local filter = require('pkm.filter')
-          local tree   = filter.parse_prompt(prompt)   -- nil = match everything
-          if not tree then return items end
-          local out = {}
-          for _, item in ipairs(items) do
-            local note = index.get(item.value)
-            if note ~= nil and filter.eval(tree, note, SEARCH_EVAL) then out[#out + 1] = item end
-          end
-          return out
+          return require('pkm.filter').search(prompt, items, function(item)
+            return index.get(item.value)
+          end)
         end,
         entry_maker = function(item) return item end,
       }),

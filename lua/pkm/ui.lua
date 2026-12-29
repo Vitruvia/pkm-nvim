@@ -31,10 +31,6 @@ local panel = require('pkm.panel')
 local config = {}
 local _display_mode = 'filename'  -- 'filename' | 'title'
 
--- Browse is a SEARCH surface, so `tag:` narrows as a contiguous substring here
--- too (parity with the Telescope pickers); saved-view eval keeps `tag:` exact.
-local SEARCH_EVAL = { tag_substring = true }
-
 -- Session-scoped "last opened" order, used only for buffers not currently
 -- shown in any editing window. Incremented on every BufEnter into a real,
 -- listed buffer; higher = more recently opened. Per-session by design --
@@ -631,28 +627,16 @@ function M.browse(filter_expr)
     vim.fn.inputrestore()
   end
 
-  local all_entries = index.get_all()
-  local entries
-
-  if expr and expr ~= '' then
-    local tree, _ = filter.parse(expr)
-    if not tree then
-      tree = { type = 'PRED', field = 'any', value = expr }
-    end
-    entries = {}
-    for _, e in ipairs(all_entries) do
-      if filter.eval(tree, e, SEARCH_EVAL) then entries[#entries + 1] = e end
-    end
-  else
-    entries = all_entries
-  end
+  -- Sorted first — type, then title, journals newest first — so that is the
+  -- order of a blank filter and of equally good matches.
+  local entries = index.get_all()
+  table.sort(entries, utils.note_before)
+  entries = filter.search(expr, entries)
 
   if #entries == 0 then
     vim.notify('[pkm] no notes match', vim.log.levels.INFO)
     return
   end
-
-  table.sort(entries, utils.note_before)   -- type, then title; journals newest first
 
   vim.ui.select(entries, {
     prompt      = (expr and expr ~= '') and ('Browse: ' .. expr) or 'Browse Notes',
