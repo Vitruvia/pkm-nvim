@@ -11,7 +11,8 @@ carried forward from version to version and consulted before any fix.*
 
 - **Update 29/12/2026: current version v1.88.0** — delete from the `<C-a>` menu,
   relevance-ranked live search, panels that cannot be split (see [1.88.0]).
-  Headless-verified; **author smoke pending, not tagged**.
+  Headless-verified; the author's smoke was a quick pass with no problem found, not
+  the full route (percurso 0327); tagged on the author's go-ahead.
 - **Update 7/12/2026: v1.87.0** — two agents in one vault
   (per-agent `by-<agent>` tag, the "own author only" guard on every API writer,
   `annotate`/`cite_source` without a default agent, optional `model:`; see
