@@ -106,17 +106,6 @@ two found while evaluating multi-vault support, along with the one below.)*
   accent strip) inside `tags.normalize`, and route `citations.add_tag`'s own
   `lower()` through it. Touches every tag write — needs its own phase + tests.
 
-- **OPEN (found 29/12/2026, v1.88.0) — three Telescope screens show their rows by
-  text length, not in the caller's order.** `picker.select`, `select_tag` and
-  `select_live` use a sorter that scores every row 0; for scores below 1 Telescope
-  breaks ties by the length of the entry's `ordinal`. Reproduced with
-  `--with-telescope`: `select_tag` given `longest-tag-first, mid-tag, zz` lists
-  `zz, mid-tag, longest-tag-first`. So the tag panels' ranking (association,
-  v1.86.0) is lost on screen under Telescope while the headless fallback, and the
-  tests, show it right. Display only: what a pick or a mark acts on is correct.
-  **Fix, when taken up:** `sorters.empty()` (scores 1), as `picker.choose` does since
-  v1.88.0 — one line in each — and check with `--with-telescope`.
-
 - **OPEN (found 7/12/2026, v1.87.0) — `transpose` to a consolidated note drops
   the `By<Author>_` marker.** `notes.convert_file` with `target = 'note'` builds
   the new filename from the title alone (`NNNN_<subtype>_<slug>`), keeping
@@ -296,17 +285,22 @@ no config change.)*
 - `:PKMNote delete` closes the buffer only after the file was really removed; a
   failed trash used to lose unsaved text. Permanent deletion likewise strips
   backlinks only once the file is gone.
-- `picker.choose` keeps the caller's order under Telescope (see Known Bugs for the
-  screens that still do not).
+- **Telescope lists keep the order they are given.** The bulk preview, the tag
+  pickers and the live rename/title preview used a sorter that scores every row 0;
+  below 1, Telescope breaks ties by the length of the entry's text. So the
+  association ranking of tags (v1.86.0) never showed on screen. All use
+  `sorters.empty()` (scores 1) now, as does `picker.choose`. Display only: picks and
+  marks always acted on the right rows. A view's note list had the same sorter but
+  not the symptom (its ordinals are all the same length); changed for consistency.
 
 ### Notes
 
 - Cost per keystroke, synthetic 3000 notes × 400 words, headless: 4–6 ms (was
   1.5–7.6 ms), plus one ~50 ms pass that folds the bodies on the first search.
-- `test/test_v1880_p1.lua` (29 checks), `test/test_v1880_p2.lua` (49 checks). Full
+- `test/test_v1880_p1.lua` (29 checks), `test/test_v1880_p2.lua` (50 checks). Full
   headless suite **115/115**. The Telescope path was also driven with
   `--with-telescope` on a disposable root: search order, menu order, delete by cursor
-  and by marks.
+  and by marks, and row order in the three corrected pickers.
 
 ---
 

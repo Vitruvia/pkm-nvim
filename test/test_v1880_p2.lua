@@ -228,4 +228,18 @@ do
   check("splitting a note window still works", #vim.api.nvim_list_wins() == wins + 2)
 end
 
+-- Telescope is not in this suite, so its row order is guarded at the source: a
+-- pass-through sorter scoring 0 lets Telescope reorder rows by ordinal length.
+do
+  local offenders = {}
+  for _, f in ipairs(vim.fn.globpath(vim.fn.getcwd() .. '/lua/pkm', '**/*.lua', false, true)) do
+    local src = table.concat(vim.fn.readfile(f), '\n')
+    if src:find('scoring_function%s*=%s*function%([^)]*%)%s*return 0%s+end') then
+      offenders[#offenders + 1] = vim.fs.basename(f)
+    end
+  end
+  check("no picker uses a pass-through sorter that scores 0", #offenders == 0,
+    table.concat(offenders, ', '))
+end
+
 print(string.format("== %s (%d failures) ==", failures == 0 and "PASS" or "FAIL", failures))

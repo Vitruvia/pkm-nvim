@@ -1504,7 +1504,7 @@ local function telescope_view_picker(name, paths, invocation_win, invocation_was
       entry_maker = function(e) return e end,
     }),
 
-    sorter    = sorters.Sorter:new({ scoring_function = function() return 0 end }),
+    sorter    = sorters.empty(),   -- keeps the finder's order; a score of 0 would not
     previewer = previewers.vim_buffer_cat.new({}),
 
     attach_mappings = function(prompt_bufnr, map)

@@ -161,9 +161,11 @@ local function telescope_select(paths, opts, on_confirm)
       entry_maker = function(e) return e end,
     }),
 
-    -- Pass-through sorter: always score 0, so Telescope cannot reintroduce a
-    -- fuzzy pass on top of the exact substring filter above.
-    sorter = sorters.Sorter:new({ scoring_function = function() return 0 end }),
+    -- Pass-through sorter, so Telescope cannot reintroduce a fuzzy pass on top of
+    -- the exact substring filter above. It must score 1, as sorters.empty does:
+    -- below 1 Telescope breaks ties by ordinal length and shuffles the rows. The
+    -- same holds for every picker in this file.
+    sorter = sorters.empty(),
 
     previewer = previewers.vim_buffer_cat.new({}),
 
@@ -299,7 +301,7 @@ local function telescope_select_tag(rows, opts, on_choice)
 
     -- Pass-through: the caller's order is meaningful (context ranking), so
     -- nothing here may re-sort it.
-    sorter = sorters.Sorter:new({ scoring_function = function() return 0 end }),
+    sorter = sorters.empty(),
 
     previewer = previewers.new_buffer_previewer({
       title = 'Notes with this tag',
@@ -469,7 +471,7 @@ local function telescope_select_live(opts, on_confirm)
 
     -- Pass-through: the rows are already in the order compute() chose, and a
     -- sorter would scramble a list the user is reading as a preview.
-    sorter = sorters.Sorter:new({ scoring_function = function() return 0 end }),
+    sorter = sorters.empty(),
 
     previewer = opts.preview and previewers.new_buffer_previewer({
       title = 'Result',
