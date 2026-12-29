@@ -140,6 +140,19 @@ function M.marked_in_order(marked, ordered)
   return #out > 0 and out or ordered
 end
 
+--- Whether any *listed* key is marked — i.e. whether marked_in_order() returned
+--- marks rather than falling back to everything listed. A mark hidden by a filter
+--- does not count: Delete relies on this to never take a whole list.
+---@param marked  table<string, boolean>|nil
+---@param ordered string[]|nil
+---@return boolean
+function M.has_listed_mark(marked, ordered)
+  for _, key in ipairs(ordered or {}) do
+    if marked and marked[key] then return true end
+  end
+  return false
+end
+
 -- =============================================================================
 -- SECTION: Internal helpers — config and sidecar
 -- =============================================================================
@@ -1570,6 +1583,7 @@ local function telescope_view_picker(name, paths, invocation_win, invocation_was
       local function bulk_actions()
         local picker     = action_state.get_current_picker(prompt_bufnr)
         local selections = picker:get_multi_selection()
+        local cursor     = action_state.get_selected_entry()
 
         local chosen = {}
         if #selections > 0 then
@@ -1591,6 +1605,8 @@ local function telescope_view_picker(name, paths, invocation_win, invocation_was
         vim.schedule(function()
           require('pkm.actions').run(targets, {
             view    = name,   -- this picker *is* a view: never ask which
+            marked  = #selections > 0,
+            current = cursor and not cursor.is_subview and cursor.value or nil,
             on_back = function() M.open(name) end,
           })
         end)
@@ -1609,6 +1625,7 @@ local function telescope_view_picker(name, paths, invocation_win, invocation_was
           '  <CR>     open note / enter subview',
           '  <Tab>    mark note',
           '  <C-a>    bulk actions on marked notes (or all listed)',
+          '           (Delete: marked notes, or the one under the cursor)',
           '  <C-y>    new note, already in this view',
           '           the same, split right (<C-y><C-v>) / left (<C-y><C-x>)',
           '  <C-b>    back to views panel',
@@ -1848,6 +1865,7 @@ local function float_view_picker(name, paths, invocation_win, invocation_was_sid
   --- <C-a>: bulk actions over the marked notes, or over every note listed.
   local function bulk_actions()
     local targets = M.marked_in_order(marked, listed)
+    local current = line_paths[vim.api.nvim_win_get_cursor(win)[1]]
     if #targets == 0 then
       vim.notify('[pkm] no notes to act on', vim.log.levels.INFO)
       return
@@ -1856,6 +1874,8 @@ local function float_view_picker(name, paths, invocation_win, invocation_was_sid
     vim.schedule(function()
       require('pkm.actions').run(targets, {
         view    = name,
+        marked  = M.has_listed_mark(marked, listed),
+        current = current,
         on_back = function() M.open(name) end,
       })
     end)
@@ -1909,6 +1929,7 @@ local function float_view_picker(name, paths, invocation_win, invocation_was_sid
       '  <CR>     open note / enter subview',
       '  <Tab>    mark note   (<S-Tab> mark and go up)',
       '  <C-a>    bulk actions on marked notes (or all listed)',
+      '           (Delete: marked notes, or the one under the cursor)',
       '  N        new note, already in this view  ([count]N = window N)',
       '           the same, split right (<C-y><C-v>) / left (<C-y><C-x>)',
       '  <C-b>    back to views panel',
@@ -2071,6 +2092,7 @@ local function telescope_views_tree_picker(mode, invocation_win, invocation_was_
         local function bulk_actions()
           local picker     = action_state.get_current_picker(prompt_bufnr)
           local selections = picker:get_multi_selection()
+          local cursor     = action_state.get_selected_entry()
 
           local paths = {}
           if #selections > 0 then
@@ -2086,6 +2108,8 @@ local function telescope_views_tree_picker(mode, invocation_win, invocation_was_
           end
           vim.schedule(function()
             require('pkm.actions').run(paths, {
+              marked  = #selections > 0,
+              current = cursor and cursor.value,
               on_back = function() M.open_views_panel('browse') end,
             })
           end)
@@ -2097,6 +2121,7 @@ local function telescope_views_tree_picker(mode, invocation_win, invocation_was_
             '  <CR>     open note',
             '  <Tab>    mark note',
             '  <C-a>    bulk actions on marked notes (or all listed)',
+            '           (Delete: marked notes, or the one under the cursor)',
             '  <C-f>    back to views',
             '  <C-v>    open note: split right',
             '  <C-x>    open note: split left',
@@ -2394,9 +2419,11 @@ local _views_panel = panel.create({
     -- note listed when none are marked. Over a view, the notes it matches.
     -- The action menu itself lives in pkm.actions.
     ['<C-a>'] = function(state, helpers)
-      local paths
+      local paths, marked, current
       if state.mode == 'browse' then
-        paths = M.marked_in_order(state.marked, state.listed)
+        paths   = M.marked_in_order(state.marked, state.listed)
+        marked  = M.has_listed_mark(state.marked, state.listed)
+        current = state.map[vim.api.nvim_win_get_cursor(state.win)[1]]
       else
         local target = state.map[vim.api.nvim_win_get_cursor(state.win)[1]]
         if not target then return end
@@ -2412,6 +2439,8 @@ local _views_panel = panel.create({
       helpers.close()
       vim.schedule(function()
         require('pkm.actions').run(paths, {
+          marked  = marked,
+          current = current,
           on_back = function() M.open_views_panel(mode) end,
         })
       end)
@@ -2479,6 +2508,7 @@ local _views_panel = panel.create({
           '  <C-x>    open note: split left',
           '  <Tab>    mark note',
           '  <C-a>    bulk actions on marked notes (or all listed)',
+          '           (Delete: marked notes, or the one under the cursor)',
           '  <C-f>    back to views',
           '  /        search',
           '  q        close',
@@ -3089,6 +3119,7 @@ local function sidebar_show_help()
     '  2<CR>    open note in the 2nd window  ([count]<CR>, leftmost = 1)',
     '  <Tab>    mark note   (<S-Tab> mark and go up)',
     '  <C-a>    bulk actions on marked notes (or all listed)',
+    '           (Delete: marked notes, or the one under the cursor)',
     '  N        new note, already in this view  ([count]N = window N)',
     '           the same, split right (<C-y><C-v>) / left (<C-y><C-x>)',
     '  <C-v>    open note in new vertical split',
@@ -3369,7 +3400,7 @@ local function apply_views_keymaps(buf)
     local ct  = get_tab()
     local row = vim.api.nvim_win_get_cursor(ct.win)[1]
 
-    local paths, view
+    local paths, view, marked, current
     if ct.mode == 'overview' then
       view = ct.view_lines[row]
       if not view then return end
@@ -3377,6 +3408,8 @@ local function apply_views_keymaps(buf)
     else
       view  = ct.name          -- the view this list belongs to
       paths = M.marked_in_order(ct.marked, ct.paths)
+      marked  = M.has_listed_mark(ct.marked, ct.paths)
+      current = ct.paths[row - ct.header_count]
     end
 
     if #paths == 0 then
@@ -3385,7 +3418,8 @@ local function apply_views_keymaps(buf)
     end
     -- The sidebar always knows which view it is showing, so a view action
     -- never has to ask.
-    require('pkm.actions').run(paths, { view = view })
+    require('pkm.actions').run(paths, {
+      view = view, marked = marked, current = current })
   end, ko)
 
   -- N: a new note that already matches the view — the one under the cursor in

@@ -168,6 +168,11 @@ reuses `citations.get_citable_items_map()`.
 **filter.lua** — pure logic, no I/O. Grammar:
 `field = tag | title | text | filename | type | any`.
 `any`: bare words and unknown-field tokens; case-insensitive substring over all fields.
+`parse`/`eval` are strict and are what saved views and `api.query` use. The live
+pickers call `search(prompt, items, note_of)` (v1.88.0) instead: adjacent terms are
+AND-ed, accents ignored (`eval`'s `opts.fold`, folded copies cached in a weak table),
+and matches ordered by `relevance` — title > filename > tag > body, ties in input
+order. `relevance` is shared with `api.find`.
 `type`: exact match against `entry.note_type`. `tag`: exact (case-insensitive).
 `from_legacy(tbl)` converts `{tags_any, tags_all, title, text}`.
 `tag_sets(tree)` (v1.8.0 Ph9) answers the inverse question — *what would make
@@ -342,8 +347,10 @@ reference with a single `citations.update_references_on_renames`.
 `actions.lua` (`set_titles`, `rename_files`).
 
 **actions.lua** — the bulk-action registry (v1.8.0 Ph4). Rows of
-`{ id, label, run }`; `list()`/`get(id)` are pure, `run(paths)` shows the short
-menu, `run_id(id, paths)` dispatches without one. Every navigation panel calls
+`{ id, label, run }`; `list()`/`get(id)` are pure, `run(paths, opts)` shows the menu
+(`picker.choose`), `run_id(id, paths)` dispatches without one. `opts.marked` /
+`opts.current` tell Delete (v1.88.0) which notes it may take — see
+`delete_targets` — and `interactive` rows are refused by `api.run_action`. Every navigation panel calls
 `run(paths)` and knows nothing about what the actions do; every action receives
 paths and knows nothing about panels. New bulk operations are appended here
 rather than wired into panels again — and because the registry is data, it is the
@@ -388,7 +395,8 @@ and `:PKMTags`.
 **panel.lua** — generic per-tabpage panel factory. `create(spec)` returns an independent
 panel object `{ open(init?), close(), toggle(init?), refresh(), refresh_all(), is_open(),
 get_win(), get_state() }`, each owning its own per-tab state. Every panel gets
-`winfixbuf = true` and a scoped augroup (debounced refresh, WinClosed/BufWipeout/TabClosed
+`winfixbuf = true`, a split guard (`WinNew`: a second window on the panel's buffer is
+closed at once, v1.88.0) and a scoped augroup (debounced refresh, WinClosed/BufWipeout/TabClosed
 lifecycle) uniformly. Optional `spec.width` makes it a **managed-width side split** (fix
 width + `wincmd =` at open, re-assert on `WinResized`); optional `spec.on_open(state,
 helpers)` is the per-panel decoration seam (statusline/winbar/extra autocmds). Consumed by

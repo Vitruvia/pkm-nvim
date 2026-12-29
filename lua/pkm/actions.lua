@@ -1,7 +1,8 @@
 -- =============================================================================
 -- pkm.actions — Bulk actions over a set of notes
 -- =============================================================================
--- Dependencies : pkm.tags (lazy), pkm.rename (lazy)
+-- Dependencies : pkm.tags (lazy), pkm.rename (lazy), pkm.picker (lazy),
+--                pkm (lazy: delete_notes)
 -- Consumed by  : pkm.telescope (live_picker <C-a>), pkm.views (views panel <C-a>)
 --
 -- One registry, one entry point. A navigation panel already knows how to choose
@@ -13,6 +14,10 @@
 -- The registry is a plain list of `{ id, label, run }`. Growing the menu means
 -- appending an entry here, not touching a panel again: view membership and bulk
 -- rename land as two more rows in later phases.
+--
+-- One row breaks the "nothing marked means everything listed" rule on purpose:
+-- Delete takes the marked notes, or the one under the cursor (`ctx.marked`,
+-- `ctx.current`), and never a whole list.
 --
 -- Layering, per the command-surface policy (ROADMAP § Command clearup): the
 -- registry is data — `list()` is pure and enumerable, which is what will let the
@@ -41,7 +46,17 @@ local M = {}
 --- **orders** a view action's choices and never makes them: where a selection
 --- came from says nothing about where it should go, and treating it as an
 --- answer is what once made "add to another view" unreachable from inside one.
----@type { id: string, label: string, run: fun(paths: string[], ctx: table) }[]
+--- `ctx.marked` (were these notes marked one by one?) and `ctx.current` (the note
+--- under the cursor) are read by Delete alone. `label_now` replaces `label` in the
+--- menu when the wording depends on the config. `interactive` marks an action that only makes
+--- sense with a user at the dialog: `pkm.api.run_action` refuses it.
+---@class PkmAction
+---@field id string
+---@field label string
+---@field run fun(paths: string[], ctx: table)
+---@field label_now? fun(): string
+---@field interactive? boolean
+---@type PkmAction[]
 local REGISTRY = {
   {
     id    = 'tag_add',
@@ -78,11 +93,46 @@ local REGISTRY = {
     label = 'Remove from a view',
     run   = function(paths, ctx) require('pkm.tags').view_flow(paths, 'remove', ctx) end,
   },
+  {
+    id          = 'delete',
+    label       = 'Delete',
+    interactive = true,
+    label_now   = function()
+      local trash = (require('pkm').config or {}).trash
+      return (trash and trash.enabled) and 'Delete (move to trash)' or 'Delete PERMANENTLY'
+    end,
+    run         = function(paths, ctx)
+      local targets = M.delete_targets(paths, ctx)
+      if #targets == 0 then
+        vim.notify('[pkm] mark the notes to delete first (<Tab>)', vim.log.levels.WARN)
+        if ctx.on_back then vim.schedule(ctx.on_back) end
+        return
+      end
+      require('pkm').delete_notes(targets, ctx.on_back)
+    end,
+  },
 }
 
 -- =============================================================================
 -- SECTION: Public API
 -- =============================================================================
+
+--- The notes Delete may take: the marked ones, else the one under the cursor,
+--- else none. An unmarked list is never a deletion target. Pure.
+---@param paths string[]
+---@param ctx   table  { marked? = boolean, current? = string }
+---@return string[]
+function M.delete_targets(paths, ctx)
+  if ctx.marked then return paths end
+  return ctx.current and { ctx.current } or {}
+end
+
+--- An action's menu text, as the current config words it.
+---@param action table
+---@return string
+function M.label_of(action)
+  return action.label_now and action.label_now() or action.label
+end
 
 --- Every registered bulk action, in menu order.
 --- Returns the live registry table; callers read it, they do not mutate it.
@@ -106,7 +156,7 @@ end
 --- a command argument, or a headless caller can reach for.
 ---@param id    string
 ---@param paths string[]
----@param ctx   table|nil  { on_back? = function }
+---@param ctx   table|nil  { on_back?, view?, marked?, current? }
 ---@return boolean ok  false when the id is unknown or there are no notes
 function M.run_id(id, paths, ctx)
   local action = M.get(id)
@@ -124,10 +174,12 @@ function M.run_id(id, paths, ctx)
 end
 
 --- Offer the bulk actions for a set of notes and run the chosen one.
---- The menu is a small fixed choice set, so it stays `vim.ui.select` — the same
---- criterion as the Simple/Deep menu of `:PKMExport`.
+--- Eight options, so it is the shared picker rather than a bare `vim.ui.select`
+--- (PRINCIPLES § Design, rule 5). `<C-b>` goes back to where the notes came from;
+--- without Telescope, cancelling does.
 ---@param paths string[]  The notes the action will act on
----@param opts  table|nil { prompt? = string, on_back? = function, view? = string }
+---@param opts  table|nil { prompt?, on_back? = function, view? = string,
+---                         marked? = boolean, current? = string }
 function M.run(paths, opts)
   opts = opts or {}
 
@@ -136,25 +188,16 @@ function M.run(paths, opts)
     return
   end
 
-  local labels = {}
-  for _, action in ipairs(REGISTRY) do labels[#labels + 1] = action.label end
-
-  vim.ui.select(labels, {
-    prompt = opts.prompt or string.format('Act on %d note%s:',
+  require('pkm.picker').choose(REGISTRY, {
+    title   = opts.prompt or string.format('Act on %d note%s',
       #paths, #paths == 1 and '' or 's'),
-  }, function(_, idx)
-    -- Backing out of the menu returns where the notes came from, when the
-    -- caller said how.
-    if not idx then
-      if opts.on_back then vim.schedule(opts.on_back) end
-      return
-    end
-    local action = REGISTRY[idx]
-    if action then
-      vim.schedule(function()
-        action.run(paths, { on_back = opts.on_back, view = opts.view })
-      end)
-    end
+    display = M.label_of,
+    on_back = opts.on_back,
+  }, function(action)
+    action.run(paths, {
+      on_back = opts.on_back, view = opts.view,
+      marked  = opts.marked,  current = opts.current,
+    })
   end)
 end
 

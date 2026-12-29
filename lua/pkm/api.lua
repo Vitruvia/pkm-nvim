@@ -1925,12 +1925,15 @@ end
 
 --- The bulk operations the plugin exposes, as `{ id, label }` rows — the `run`
 --- closure is stripped so the list is JSON-encodable. This is what lets an
---- assistant discover the operations instead of hard-coding them.
----@return { id: string, label: string }[]
+--- assistant discover the operations instead of hard-coding them. A row with
+--- `interactive = true` needs a user at its dialog; `run_action` refuses it.
+---@return { id: string, label: string, interactive?: boolean }[]
 function M.actions()
-  local out = {}
-  for _, a in ipairs(require('pkm.actions').list()) do
-    out[#out + 1] = { id = a.id, label = a.label }
+  local actions, out = require('pkm.actions'), {}
+  for _, a in ipairs(actions.list()) do
+    out[#out + 1] = {
+      id = a.id, label = actions.label_of(a), interactive = a.interactive,
+    }
   end
   return out
 end
@@ -1938,8 +1941,17 @@ end
 --- Run a bulk operation by id over a list of notes, without the picker menu.
 ---@param id string
 ---@param paths string[]
+--- Interactive-only operations are refused: to delete, use `delete`, which
+--- applies the authorship guard.
 ---@param ctx table|nil
+---@return boolean ok
+---@return string|nil err
 function M.run_action(id, paths, ctx)
+  local action = require('pkm.actions').get(id)
+  if action and action.interactive then
+    return false, string.format("action '%s' asks the user to confirm and cannot "
+      .. "run from the API; to delete a note use api.delete(path, { by = '<agent>' })", id)
+  end
   return require('pkm.actions').run_id(id, paths, ctx)
 end
 

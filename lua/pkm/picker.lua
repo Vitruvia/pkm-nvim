@@ -396,7 +396,9 @@ local function telescope_choose(rows, opts, on_choice)
       end,
     }),
 
-    sorter = sorters.Sorter:new({ scoring_function = function() return 0 end }),
+    -- sorters.empty scores 1. A score of 0 would let Telescope break the ties by
+    -- ordinal length and shuffle an order that is the caller's.
+    sorter = sorters.empty(),
 
     previewer = opts.preview and previewers.new_buffer_previewer({
       title = opts.preview_title or 'Preview',

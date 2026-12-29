@@ -9,7 +9,10 @@ carried forward from version to version and consulted before any fix.*
 
 ### Status checkpoint (post-v1.83.1, 27/8/2026)
 
-- **Update 7/12/2026: current version v1.87.0** — two agents in one vault
+- **Update 29/12/2026: current version v1.88.0** — delete from the `<C-a>` menu,
+  relevance-ranked live search, panels that cannot be split (see [1.88.0]).
+  Headless-verified; **author smoke pending, not tagged**.
+- **Update 7/12/2026: v1.87.0** — two agents in one vault
   (per-agent `by-<agent>` tag, the "own author only" guard on every API writer,
   `annotate`/`cite_source` without a default agent, optional `model:`; see
   [1.87.0]). Headless-verified, API-only (no interactive surface), tagged.
@@ -102,6 +105,17 @@ two found while evaluating multi-vault support, along with the one below.)*
   (`vim.fn.tolower`, or a `\195`-sequence map like `utils.fold`'s, without the
   accent strip) inside `tags.normalize`, and route `citations.add_tag`'s own
   `lower()` through it. Touches every tag write — needs its own phase + tests.
+
+- **OPEN (found 29/12/2026, v1.88.0) — three Telescope screens show their rows by
+  text length, not in the caller's order.** `picker.select`, `select_tag` and
+  `select_live` use a sorter that scores every row 0; for scores below 1 Telescope
+  breaks ties by the length of the entry's `ordinal`. Reproduced with
+  `--with-telescope`: `select_tag` given `longest-tag-first, mid-tag, zz` lists
+  `zz, mid-tag, longest-tag-first`. So the tag panels' ranking (association,
+  v1.86.0) is lost on screen under Telescope while the headless fallback, and the
+  tests, show it right. Display only: what a pick or a mark acts on is correct.
+  **Fix, when taken up:** `sorters.empty()` (scores 1), as `picker.choose` does since
+  v1.88.0 — one line in each — and check with `--with-telescope`.
 
 - **OPEN (found 7/12/2026, v1.87.0) — `transpose` to a consolidated note drops
   the `By<Author>_` marker.** `notes.convert_file` with `target = 'note'` builds
@@ -232,6 +246,67 @@ fired — is **fixed in v1.17.0**; see that entry.)*
     recompute is gone (cold first compute unchanged). The deeper O(N)→O(matched)
     lever (inverted tag index) stays deferred to Phase 3, gated on a fresh
     baseline. See ROADMAP § Views-panel open latency.
+
+---
+
+## [1.88.0] - 29/12/2026
+
+Three reports from the author's daily use. *(MINOR: new action and search behaviour;
+no config change.)*
+
+### Added
+
+- **Delete in the `<C-a>` menu**, in every note list (browse, recent, scoped search,
+  view lists, Browse All, sidebar). It takes the marked notes, or the note under the
+  cursor when none is marked — **never the whole list**, unlike the other actions. A
+  mark hidden by a filter does not count as a mark (`views.has_listed_mark`). Over a
+  list of *views* it refuses. One dialog names the notes (10, then "and N more"),
+  says whether they go to the trash or are deleted permanently, and flags unsaved
+  changes; Cancel is its default. Afterwards the list reopens without them. NEW
+  `pkm.delete_notes(paths, on_done)`, `actions.delete_targets`, `actions.label_of`.
+- **`filter.search`** and **`filter.relevance`**; `filter.parse` takes
+  `{ implicit_and }` and `filter.eval` takes `{ fold }`.
+
+### Changed
+
+- **Live search lists the best match first**: title (exact, prefix, word start,
+  substring), then filename, tag, and body last. `metas` used to bury "Metas para
+  2026" under every note mentioning the word, in type/title order. Ties, an empty
+  prompt, and prompts of only `tag:`/`type:`/`text:` keep the previous order.
+- **Adjacent words mean "both"**: `metas 2026` finds "Metas para 2026"; it was
+  searched as one literal string. `"metas 2026"` is the exact phrase.
+- **Live search ignores accents** in every field, body included.
+- Saved views and `api.query` are unchanged: strict parsing, exact `tag:`, accents
+  significant.
+- **`api.find` / `find_all`** match several words in any order. Single-word results
+  and scores are the same.
+- **The `<C-a>` menu is a real picker** (`picker.choose`), having reached 8 options
+  (PRINCIPLES rule 5). Under Telescope `<C-b>` goes back to the list and `<Esc>`
+  closes; without it, cancelling still goes back.
+- `api.actions()` rows carry `interactive`; `api.run_action('delete')` is refused in
+  favour of `api.delete`, which has the authorship guard.
+
+### Fixed
+
+- **PKM panels can no longer be split.** A global split key (`<C-s>` → `:vsplit`)
+  duplicated the heading list and the buffer panel; only the sidebar's views mode
+  blocked that one key. `panel.create` now closes any second window on a panel's
+  buffer, whatever made it (`:split`, `<C-w>s`, `:tab split`, a mapping). Opening a
+  note in a split from a panel is unaffected.
+- `:PKMNote delete` closes the buffer only after the file was really removed; a
+  failed trash used to lose unsaved text. Permanent deletion likewise strips
+  backlinks only once the file is gone.
+- `picker.choose` keeps the caller's order under Telescope (see Known Bugs for the
+  screens that still do not).
+
+### Notes
+
+- Cost per keystroke, synthetic 3000 notes × 400 words, headless: 4–6 ms (was
+  1.5–7.6 ms), plus one ~50 ms pass that folds the bodies on the first search.
+- `test/test_v1880_p1.lua` (29 checks), `test/test_v1880_p2.lua` (49 checks). Full
+  headless suite **115/115**. The Telescope path was also driven with
+  `--with-telescope` on a disposable root: search order, menu order, delete by cursor
+  and by marks.
 
 ---
 

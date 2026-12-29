@@ -18,6 +18,8 @@
 --     vim.schedule), a WinClosed safety net calling ensure_main_window()
 --     after any window closes in the tabpage, BufWipeout cleanup, and
 --     TabClosed pruning of dead per-tab state
+--   - a split guard: a panel is one window, so a split of it (:split,
+--     <C-w>s, a user's own split key) is closed again at once
 --   - buffer-local keymaps supplied by the caller, invoked as
 --     fn(state, helpers) — helpers = { refresh, close, ensure_main_window,
 --     restore_focus } — so keymap bodies never need to reach into this
@@ -309,6 +311,34 @@ function M.create(spec)
         vim.schedule(function()
           if t.win and vim.api.nvim_win_is_valid(t.win) then
             ensure_main_window()
+          end
+        end)
+      end,
+    })
+
+    -- Split guard. Scheduled, because at WinNew every split still shows the
+    -- panel's buffer — `:vsplit note.md` and `:new` load their own a moment
+    -- later, and those windows are legitimate.
+    vim.api.nvim_create_autocmd('WinNew', {
+      group    = t.augroup,
+      callback = function()
+        vim.schedule(function()
+          if not (t.win and vim.api.nvim_win_is_valid(t.win)
+              and vim.api.nvim_win_get_buf(t.win) == buf) then
+            return
+          end
+          local closed, was_current = false, false
+          for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+            if win ~= t.win then
+              was_current = was_current or win == vim.api.nvim_get_current_win()
+              closed = pcall(vim.api.nvim_win_close, win, true) or closed
+            end
+          end
+          if not closed then return end
+          if was_current then vim.api.nvim_set_current_win(t.win) end
+          panel.refresh()   -- re-applies the panel's own height
+          if spec.width then
+            pcall(vim.api.nvim_win_set_width, t.win, resolve_width())
           end
         end)
       end,

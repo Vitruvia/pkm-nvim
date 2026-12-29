@@ -42,7 +42,7 @@ highlighting in pkm-syntax, not here. See `CLAUDE.md` and the suite-level
 ## Current State
 
 **Current version:** see the top released entry in `doc/CHANGELOG.md` (canonical;
-**v1.87.0** as of this writing). All work happens directly on `dev`; `main` holds
+**v1.88.0** as of this writing). All work happens directly on `dev`; `main` holds
 periodic stable backups of `dev`, not an independently maintained release line.
 
 **Working features:**
@@ -94,7 +94,8 @@ periodic stable backups of `dev`, not an independently maintained release line.
      (AND, OR, NOT, parentheses, quoted values)
 - ✅ In-memory note index with incremental invalidation (~290× faster than raw scan),
      plus background chunked warm-up so the first panel/pop-up open is warm
-- ✅ `:PKMBrowse [expr]` — live filter-as-you-type; bare text triggers `any` predicate;
+- ✅ `:PKMBrowse [expr]` — live filter-as-you-type, best match first, accents ignored;
+     bare words trigger the `any` predicate and are AND-ed;
      `<C-t>` cycles a note-type filter (all/note/agg/bib/journal/scratch) over the results
 - ✅ `:PKMBrowse recent [n]` — n most recently modified notes (default 20)
 - ✅ `:PKMTags` — tag picker; on selection opens browse(`tag:<x>`)
@@ -122,6 +123,7 @@ periodic stable backups of `dev`, not an independently maintained release line.
 == Trash ==
 - ✅ `:PKMNote delete` — soft-delete to `.pkm-trash/` (when `trash.enabled = true`);
      backlinks preserved for clean restoration
+- ✅ `<C-a>` → Delete in every note list — the marked notes, or the one under the cursor
 - ✅ `:PKMTrash restore` — picker over trash manifest; moves note back, re-indexes
 - ✅ `:PKMTrash empty` — permanently deletes all trash and strips backlinks
 - ✅ Auto-purge via `trash.max_age_days` (default 60; 0 = disable)
@@ -185,7 +187,7 @@ form of [Semantic Versioning](https://semver.org/):
 
 ---
 
-## Shipped so far (v1.5.7 → v1.87.0)
+## Shipped so far (v1.5.7 → v1.88.0)
 
 *Compact thematic summary. `doc/CHANGELOG.md` is canonical for what each version
 changed; consult it rather than reconstructing detail here. Decisions from
@@ -306,6 +308,9 @@ shipped work that still constrain **pending** work are kept in
   writer that rewrites or destroys an agent's note; `annotate` and
   `cite_source` need `by`; optional `model:` provenance. See § Requests from
   ferramentas-concursos (two agents, 2026-12-07).
+- **v1.88.0 — vault housekeeping from daily use (2026-12-29).** Delete in the
+  `<C-a>` menu; relevance-ranked, accent-insensitive live search with adjacent
+  words AND-ed (`filter.search`); PKM panels can no longer be split.
 
 **The eval loop is the ongoing driver:** each run against the real vault reports
 friction (a missing op, a discovery gap), which becomes the next increment.

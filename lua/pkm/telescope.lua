@@ -152,6 +152,7 @@ local function live_picker(title, entries, seed, presorted, on_cycle, type_idx, 
         local picker     = t.state.get_current_picker(prompt_bufnr)
         local selections = picker:get_multi_selection()
         local prompt     = t.state.get_current_line()
+        local current    = t.state.get_selected_entry()
 
         local paths = {}
         if #selections > 0 then
@@ -163,10 +164,15 @@ local function live_picker(title, entries, seed, presorted, on_cycle, type_idx, 
         t.actions.close(prompt_bufnr)
         vim.schedule(function()
           require('pkm.actions').run(paths, {
+            marked  = #selections > 0,
+            current = current and current.value,
             -- Back reopens *this* browser, with what was typed still in it, so
-            -- the selection can be redone rather than merely narrowed.
+            -- the selection can be redone rather than merely narrowed. Entries
+            -- are re-read: the action may have deleted or renamed some.
             on_back = function()
-              live_picker(title, entries, prompt ~= '' and prompt or seed,
+              local index, live = require('pkm.index'), {}
+              for _, e in ipairs(entries) do live[#live + 1] = index.get(e.path) end
+              live_picker(title, live, prompt ~= '' and prompt or seed,
                 presorted, on_cycle, type_idx, record)
             end,
           })

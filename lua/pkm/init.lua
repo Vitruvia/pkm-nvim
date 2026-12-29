@@ -398,6 +398,47 @@ local function _detach_buf_from_wins(bufnr)
   end
 end
 
+--- Whether deletion goes to the trash (recoverable) or is permanent.
+---@return boolean
+local function trash_enabled()
+  return (M.config.trash and M.config.trash.enabled) and true or false
+end
+
+--- Remove one note's file — to the trash, or permanently with its backlinks
+--- stripped when `trash.enabled = false` — then drop it from the index and close
+--- its buffer. The file goes first: if that fails, the buffer (and any unsaved
+--- text in it) is still there. No prompt and no sidebar refresh; both belong to
+--- the caller.
+---@param path string  Absolute note path
+---@return boolean ok
+local function remove_note(path)
+  if trash_enabled() then
+    if not require('pkm.trash').trash_note(path) then return false end
+  else
+    -- The cleanup reads the note's own citations, so keep a copy to read them
+    -- from: stripping backlinks only once the file is really gone.
+    local copy = vim.fn.tempname()
+    local ok, data = pcall(vim.fn.readfile, path, 'b')
+    if not ok or vim.fn.writefile(data, copy, 'b') ~= 0 then return false end
+    if vim.fn.delete(path) ~= 0 then
+      vim.fn.delete(copy)
+      return false
+    end
+    require('pkm.citations').cleanup_deleted_note(path, copy)
+    vim.fn.delete(copy)
+  end
+  require('pkm.index').invalidate(path)
+
+  -- Detach the buffer from all windows before closing it so the layout is
+  -- never disrupted (same pattern as ui.lua's detach_buf_from_wins).
+  local bufnr = require('pkm.bufsync').buffer_for(path)
+  if bufnr then
+    _detach_buf_from_wins(bufnr)
+    pcall(vim.cmd, 'bdelete! ' .. bufnr)
+  end
+  return true
+end
+
 --- Delete or trash the current note.
 --- With trash.enabled = true (default): moves to .pkm-trash/ and preserves
 --- backlinks; use :PKMTrash restore to undo or :PKMTrash empty to permanently
@@ -413,9 +454,9 @@ function M.delete_note_safely()
     return
   end
 
-  local trash_enabled = M.config.trash and M.config.trash.enabled
-  local filename      = vim.fn.fnamemodify(filepath, ':t')
-  local action_note   = trash_enabled
+  local to_trash    = trash_enabled()
+  local filename    = vim.fn.fnamemodify(filepath, ':t')
+  local action_note = to_trash
     and '(moves to trash · :PKMTrash restore to undo)'
     or  '(permanent · cannot be undone)'
 
@@ -429,34 +470,88 @@ function M.delete_note_safely()
     return
   end
 
-  -- Detach the buffer from all windows before deletion so the layout
-  -- is never disrupted (same pattern as ui.lua's detach_buf_from_wins).
-  local bufnr = vim.fn.bufnr('%')
-  _detach_buf_from_wins(bufnr)
+  if not remove_note(filepath) then
+    vim.notify(to_trash and 'Failed to move note to trash.' or 'Failed to delete file.',
+      vim.log.levels.ERROR)
+    return
+  end
+  require('pkm.views').refresh_sidebar_if_open()
+  vim.notify(to_trash
+    and string.format("'%s' moved to trash. Use :PKMTrash restore to undo.", filename)
+    or  'Note permanently deleted.', vim.log.levels.INFO)
+end
 
-  if trash_enabled then
-    vim.cmd('bdelete! ' .. bufnr)
-    local trash = require('pkm.trash')
-    if trash.trash_note(filepath) then
-      require('pkm.index').invalidate(filepath)
-      require('pkm.views').refresh_sidebar_if_open()
-      vim.notify(
-        string.format("'%s' moved to trash. Use :PKMTrash restore to undo.", filename),
-        vim.log.levels.INFO)
-    else
-      vim.notify('Failed to move note to trash.', vim.log.levels.ERROR)
+--- How many titles the deletion dialog spells out before summarising.
+local CONFIRM_MAX = 10
+
+--- The deletion dialog's text: how many notes, whether it can be undone, which
+--- ones, and which hold unsaved edits.
+---@param paths string[]
+---@return string
+local function delete_prompt(paths)
+  local index = require('pkm.index')
+  local dirty, dirty_set = require('pkm.bufsync').unsaved(paths), {}
+  for _, p in ipairs(dirty) do dirty_set[p] = true end
+
+  local lines = { string.format('%s %d note%s?',
+    trash_enabled() and 'Move to trash' or 'PERMANENTLY delete',
+    #paths, #paths == 1 and '' or 's') }
+  for i, p in ipairs(paths) do
+    if i > CONFIRM_MAX then
+      lines[#lines + 1] = string.format('  … and %d more', #paths - CONFIRM_MAX)
+      break
+    end
+    local e = index.get(p)
+    lines[#lines + 1] = string.format('  - %s%s',
+      e and e.title or vim.fn.fnamemodify(p, ':t:r'),
+      dirty_set[p] and '  [unsaved changes]' or '')
+  end
+  if #dirty > 0 then
+    lines[#lines + 1] = string.format('Unsaved changes in %d open note%s will be LOST.',
+      #dirty, #dirty == 1 and '' or 's')
+  end
+  if not trash_enabled() then lines[#lines + 1] = 'This cannot be undone.' end
+  return table.concat(lines, '\n')
+end
+
+--- Delete a set of notes after one confirmation (the `<C-a>` menu's Delete).
+--- Cancel is the dialog's default, so the `<CR>` that chose the action cannot
+--- also approve it. `on_done` runs either way — it is the way back to the list.
+---@param paths   string[]
+---@param on_done fun()|nil
+---@return integer deleted
+function M.delete_notes(paths, on_done)
+  -- Typeahead from the panel that got here must not answer the dialog.
+  vim.fn.inputsave()
+  local answer = vim.fn.confirm(delete_prompt(paths), '&Delete\n&Cancel', 2, 'Warning')
+  vim.fn.inputrestore()
+
+  local deleted, failed = 0, {}
+  if answer == 1 then
+    for _, path in ipairs(paths) do
+      if remove_note(path) then
+        deleted = deleted + 1
+      else
+        failed[#failed + 1] = vim.fn.fnamemodify(path, ':t')
+      end
+    end
+    require('pkm.views').refresh_sidebar_if_open()
+
+    if deleted > 0 then
+      vim.notify(string.format('[pkm] %d note%s %s', deleted, deleted == 1 and '' or 's',
+        trash_enabled() and 'moved to trash — :PKMTrash restore to undo'
+                         or 'permanently deleted'), vim.log.levels.INFO)
+    end
+    if #failed > 0 then
+      vim.notify('[pkm] could not delete: ' .. table.concat(failed, ', '),
+        vim.log.levels.ERROR)
     end
   else
-    require('pkm.citations').cleanup_deleted_note(filepath)
-    vim.cmd('bdelete! ' .. bufnr)
-    if vim.fn.delete(filepath) == 0 then
-      require('pkm.index').invalidate(filepath)
-      require('pkm.views').refresh_sidebar_if_open()
-      vim.notify('Note permanently deleted.', vim.log.levels.INFO)
-    else
-      vim.notify('Failed to delete file.', vim.log.levels.ERROR)
-    end
+    vim.notify('[pkm] deletion cancelled', vim.log.levels.INFO)
   end
+
+  if on_done then vim.schedule(on_done) end
+  return deleted
 end
 
 return M

@@ -151,7 +151,13 @@ Over a *view* — in the sidebar's overview or the views list — <C-a> acts on
 every note that view matches; there is nothing to mark there.
 
 The action menu is short: add, remove or rename a tag, change the title, rename
-the file, or add the notes to a view / take them out of one.
+the file, add the notes to a view / take them out of one, or delete them.
+
+Delete is stricter than the rest: it takes the marked notes, or — with nothing
+marked — only the note under the cursor, never the whole list. Over a list of
+views it does nothing. A dialog names the notes first, with Cancel as the
+default, and warns about unsaved changes. Notes go to the trash (|pkm-trash|)
+unless `trash.enabled = false`. Afterwards you are back in the list.
 
 CHANGING TITLES IN BULK~
 One panel, and what you type is the operation. The field takes the two halves
@@ -358,7 +364,10 @@ SEARCH AND BROWSE~                                                  *:PKMBrowse*
                         The prompt evaluates filter.lua expressions on each
                         keystroke. Examples:
                           fourier               any field contains "fourier"
-                          tag:math              tag equals "math" (exact)
+                          goals 2026            contains both words, any order
+                          "goals 2026"          contains that exact phrase
+                          tag:math              a tag contains "math" (exact
+                                                in saved views)
                           title:ring            title contains "ring"
                           text:laplace          body contains "laplace"
                           filename:0042         stem contains "0042"
@@ -371,6 +380,8 @@ SEARCH AND BROWSE~                                                  *:PKMBrowse*
                         Valid type values: note, agg, bib, journal, scratch,
                         other. Bare text and unknown fields trigger the 'any'
                         predicate (substring across all fields simultaneously).
+                        Accents and case are ignored. The best matches come
+                        first: title, then filename, tag, and body last.
                         Optional [expr] pre-seeds the prompt.
                         Telescope: live. Fallback: prompt once, then select.
                         Tab-completion: field prefixes, operators, tag values,
@@ -648,7 +659,8 @@ The sidebar (`:PKMPanel sidebar`) has two modes: overview
            cleared when you enter another view. (Detail mode only.)
   <C-a>    Bulk actions on the marked notes, or on every note listed when
            none are marked. In overview, on every note of the view under
-           the cursor. See |pkm-search|.
+           the cursor. Delete takes only the marked notes, or the one
+           under the cursor. See |pkm-search|.
   <C-t>    Cycle the type filter: all → note → agg → bib → journal →
            scratch → all. Filters the note list and shows "N of M" count.
            (Detail mode only; resets to all on return to overview.)
@@ -722,6 +734,7 @@ only syntax is enabled on the new buffer — panels are not re-opened.
 When `trash.enabled = true` (default), `:PKMNote delete` moves notes to a
 `.pkm-trash/` folder inside the PKM root instead of permanently deleting them.
 
+  • Several notes at once: mark them in any picker and use <C-a> → Delete.
   • Backlinks in other notes are NOT stripped on trash. They are preserved so
     restoration requires no reconstruction work.
   • Trashed notes do NOT appear in :PKMBrowse, views, `:PKMBrowse orphans`, or
@@ -1093,7 +1106,8 @@ BROWSE / VIEWS PICKERS (Telescope: :PKMBrowse, <leader>ff, view note lists,
 the <leader>fp pop-up)~
   <Tab> / <S-Tab>  Mark / unmark the note under the cursor.
   <C-a>      Run a bulk action on the marked notes — or, with none marked, on
-             every note currently listed. See |pkm-search|.
+             every note currently listed (Delete: only the note under the
+             cursor). See |pkm-search|.
   <C-t>      Cycle the note-type filter, applied on top of the typed prompt:
              all -> note -> agg -> bib -> journal -> scratch -> all. (This is
              the non-sidebar way to reach journal/scratchpad notes.)
