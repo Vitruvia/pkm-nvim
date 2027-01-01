@@ -11,7 +11,7 @@ carried forward from version to version and consulted before any fix.*
 
 - **Update 1/1/2027: current version v1.89.0** — `:PKMTag merge` stays open and
   shows note counts (see [1.89.0]). Headless-verified, including the real Telescope
-  screen; author smoke pending, not tagged.
+  screen; initial author smoke OK, tagged.
 - **Update 29/12/2026: v1.88.0** — delete from the `<C-a>` menu,
   relevance-ranked live search, panels that cannot be split (see [1.88.0]).
   Headless-verified; the author's smoke was a quick pass with no problem found, not
