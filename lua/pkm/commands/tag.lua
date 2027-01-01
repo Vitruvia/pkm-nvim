@@ -156,15 +156,6 @@ local function apply_tag(kind, tag, note_ref)
   end
 end
 
---- Open the tag-merge screen (Telescope picker, or the ui fallback).
-local function act_merge()
-  if pcall(require, 'telescope') then
-    require('pkm.telescope').merge_tags_picker()
-  else
-    require('pkm.ui').merge_tags_ui()
-  end
-end
-
 local M = {}
 
 function M.register()
@@ -183,7 +174,7 @@ function M.register()
     elseif p.verb == 'remove' then
       apply_tag('remove', tag, p.named.note)
     elseif p.verb == 'merge' then
-      act_merge()
+      require('pkm.tags').merge_flow()
     else
       vim.notify('[pkm] :PKMTag add|remove <tag> [note=<ref>] | merge',
         vim.log.levels.WARN)

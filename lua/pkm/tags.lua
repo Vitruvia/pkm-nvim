@@ -60,6 +60,7 @@
 --   scope_choices(path, view) → the scopes a batch can start from — pure
 --   parse_command_args(fargs) → (mode, ops, header, err) for :PKMTags — pure
 --   browse_by_tag()        → tag picker → browse pre-seeded to tag:<x>
+--   merge_flow()           → pick a target, then merge tags into it until <Esc>
 --   batch_on(paths, kind, ops?, header?) → batch over notes already chosen
 --   batch_flow(kind)       → the same, for callers that must first build one
 --   view_membership(paths) → { {name, paths, total}… } — which views hold them
@@ -750,6 +751,51 @@ function M.browse_by_tag()
     else
       require('pkm.ui').browse(expr)
     end
+  end)
+end
+
+--- Merge tags across the whole vault: pick the target, then the tags to merge
+--- into it. Both lists show how many notes carry each tag. The second one stays
+--- open after every merge, re-counted, so several merges run in one sitting;
+--- <C-b> returns to the target list and <Esc> ends. Every merge confirms first.
+function M.merge_flow()
+  local picker = require('pkm.picker')
+  local rows   = M.tag_counts()
+  if #rows < 2 then
+    vim.notify('[pkm] merging needs at least two tags', vim.log.levels.INFO)
+    return
+  end
+
+  picker.select_tag(rows, { title = 'Merge tags — pick the TARGET' }, function(target)
+    ---@return table[] sources  Every tag but the target, with current counts
+    ---@return integer count    Notes carrying the target
+    local function source_rows()
+      local sources, count = {}, 0
+      for _, row in ipairs(M.tag_counts()) do
+        if row.tag == target then count = row.count else sources[#sources + 1] = row end
+      end
+      return sources, count
+    end
+
+    picker.select_tag((source_rows()), {
+      title     = string.format("Merge into '%s'", target),
+      keep_open = true,
+      multi     = true,
+      refresh   = function() return (source_rows()) end,
+      on_back   = M.merge_flow,
+    }, function(sources)
+      local names = table.concat(sources, ', ')
+      local _, target_count = source_rows()
+      local answer = vim.fn.confirm(
+        string.format("Merge [%s]\n→ '%s' (%d note%s)\n\nThis rewrites every affected note. Proceed?",
+          names, target, target_count, target_count == 1 and '' or 's'),
+        '&Yes\n&No', 2)
+      if answer ~= 1 then return false end
+
+      local count = require('pkm.citations').merge_tags(sources, target)
+      vim.notify(string.format("[pkm] merged [%s] → '%s' in %d note%s",
+        names, target, count, count == 1 and '' or 's'), vim.log.levels.INFO)
+    end)
   end)
 end
 

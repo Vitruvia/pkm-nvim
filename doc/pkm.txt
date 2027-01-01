@@ -431,7 +431,10 @@ TAGS~  `:PKMTag` one note · `:PKMTags` all notes         *:PKMTag* *:PKMTags*
                         <Esc> or until no tag is left.
 
 :PKMTag merge           Merge one or more tags into a target tag across all
-                        notes. Three-step Telescope picker, or fallback UI.
+                        notes. Pick the target, then the tags to merge into it
+                        (<Tab> marks several); both lists show note counts.
+                        Each merge confirms, and the list stays open for the
+                        next one until <Esc>. <C-b> picks another target.
 
 :PKMTags [mode] [tag] [new-tag]
                         The batch surface — operates over the WHOLE vault, not

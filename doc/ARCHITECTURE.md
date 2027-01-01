@@ -144,14 +144,14 @@ strong justification.** Contains the non-trivial nested-empty-structure parser.
 **journal.lua** — journal creation (auto-timestamped); `sync_filename_on_save`.
 
 **ui.lua** — fallback UI (no Telescope): `browse`, `browse_paths`, `browse_recent`,
-`insert_citation_ui`, `merge_tags_ui`, `show_stats`.
+`insert_citation_ui`, `show_stats`.
 `toggle_bufpanel()` / `is_bufpanel_open()` — per-tabpage buffer-list panel, built on
 `panel.create`. (The split tag panel, `open_tag_panel`, was retired in v1.84.0: bare
 `:PKMTag add`/`remove` now use `picker.select_tag` — see `commands/tag.lua`.)
 
 **telescope.lua** — all Telescope pickers. Checked at call time via `pcall`.
-`browse`, `browse_paths`, `browse_recent`, `insert_citation_picker`,
-`merge_tags_picker`. (Tag browsing lives in `tags.browse_by_tag` since v1.8.0 Ph3 —
+`browse`, `browse_paths`, `browse_recent`, `insert_citation_picker`.
+(Tag merging lives in `tags.merge_flow` since v1.89.0; tag browsing in `tags.browse_by_tag` since v1.8.0 Ph3 —
 both `browse_tags` implementations are gone.)
 
 **export.lua** — filter + copy notes. No setup. Read-only. Delegates to filter.lua

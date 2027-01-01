@@ -42,7 +42,7 @@ highlighting in pkm-syntax, not here. See `CLAUDE.md` and the suite-level
 ## Current State
 
 **Current version:** see the top released entry in `doc/CHANGELOG.md` (canonical;
-**v1.88.0** as of this writing). All work happens directly on `dev`; `main` holds
+**v1.89.0** as of this writing). All work happens directly on `dev`; `main` holds
 periodic stable backups of `dev`, not an independently maintained release line.
 
 **Working features:**
@@ -187,7 +187,7 @@ form of [Semantic Versioning](https://semver.org/):
 
 ---
 
-## Shipped so far (v1.5.7 → v1.88.0)
+## Shipped so far (v1.5.7 → v1.89.0)
 
 *Compact thematic summary. `doc/CHANGELOG.md` is canonical for what each version
 changed; consult it rather than reconstructing detail here. Decisions from
@@ -311,6 +311,8 @@ shipped work that still constrain **pending** work are kept in
 - **v1.88.0 — vault housekeeping from daily use (2026-12-29).** Delete in the
   `<C-a>` menu; relevance-ranked, accent-insensitive live search with adjacent
   words AND-ed (`filter.search`); PKM panels can no longer be split.
+- **v1.89.0 — tag merge stays open (2027-01-01).** `:PKMTag merge` shows note
+  counts and keeps running until `<Esc>`.
 
 **The eval loop is the ongoing driver:** each run against the real vault reports
 friction (a missing op, a discovery gap), which becomes the next increment.

@@ -9,7 +9,10 @@ carried forward from version to version and consulted before any fix.*
 
 ### Status checkpoint (post-v1.83.1, 27/8/2026)
 
-- **Update 29/12/2026: current version v1.88.0** — delete from the `<C-a>` menu,
+- **Update 1/1/2027: current version v1.89.0** — `:PKMTag merge` stays open and
+  shows note counts (see [1.89.0]). Headless-verified, including the real Telescope
+  screen; author smoke pending, not tagged.
+- **Update 29/12/2026: v1.88.0** — delete from the `<C-a>` menu,
   relevance-ranked live search, panels that cannot be split (see [1.88.0]).
   Headless-verified; the author's smoke was a quick pass with no problem found, not
   the full route (percurso 0327); tagged on the author's go-ahead.
@@ -236,6 +239,30 @@ fired — is **fixed in v1.17.0**; see that entry.)*
     recompute is gone (cold first compute unchanged). The deeper O(N)→O(matched)
     lever (inverted tag index) stays deferred to Phase 3, gated on a fresh
     baseline. See ROADMAP § Views-panel open latency.
+
+---
+
+## [1.89.0] - 1/1/2027
+
+### Changed
+
+- **`:PKMTag merge` stays open after a merge.** The list of tags to merge is
+  re-counted and waits for the next one, until `<Esc>`; `<C-b>` goes back to choose
+  another target. Declining the confirmation keeps the panel and its marks.
+- **Both merge lists show the number of notes under each tag**, and preview them.
+- Merge now runs on the shared tag picker: NEW `tags.merge_flow`; `picker.select_tag`
+  takes `multi` and `on_back`, and an `on_choice` returning false leaves the panel as
+  it was. Tags are listed in their normalized form, so `Draft` and `draft` are one row.
+- Without Telescope, merge picks one tag at a time from a list that re-opens, instead
+  of asking for comma-separated names.
+
+### Removed
+
+- `telescope.merge_tags_picker` and `ui.merge_tags_ui`, replaced by `tags.merge_flow`.
+
+### Notes
+
+- `test/test_v1890_p1.lua` drives the fallback and, where installed, real Telescope.
 
 ---
 

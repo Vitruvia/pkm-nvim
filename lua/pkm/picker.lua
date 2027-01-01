@@ -250,8 +250,10 @@ M._tag_rows_matching = tag_rows_matching
 ---@param n    integer
 ---@return string
 local function tag_title(opts, n)
-  return string.format('%s:  %d tag%s%s%s', opts.title, n, n == 1 and '' or 's',
+  return string.format('%s:  %d tag%s%s%s%s%s', opts.title, n, n == 1 and '' or 's',
     opts.allow_new and '  ·  type to create' or '',
+    opts.multi and '  ·  <Tab> mark' or '',
+    opts.on_back and '  ·  <C-b> back' or '',
     opts.keep_open and '  ·  <Esc> done' or '')
 end
 
@@ -267,8 +269,8 @@ local function tag_width(rows)
 end
 
 ---@param rows      table[]   { { tag, count, paths, note? }, … }
----@param opts      table     { title, allow_new?, keep_open?, refresh?, on_close? }
----@param on_choice function(tag: string)
+---@param opts      table     { title, allow_new?, keep_open?, multi?, refresh?, on_close?, on_back? }
+---@param on_choice function(tag: string|string[])
 local function telescope_select_tag(rows, opts, on_choice)
   local pickers      = require('telescope.pickers')
   local finders      = require('telescope.finders')
@@ -278,6 +280,11 @@ local function telescope_select_tag(rows, opts, on_choice)
   local sorters      = require('telescope.sorters')
 
   local width = tag_width(rows)
+
+  -- One entry per row for as long as the rows live. Telescope keeps marks by
+  -- entry identity, and the dynamic finder runs on every keystroke: a fresh
+  -- entry each time would lose the marks as soon as something is typed.
+  local entry_of = {}
 
   ---@param prompt string|nil
   ---@return table[]
@@ -291,11 +298,12 @@ local function telescope_select_tag(rows, opts, on_choice)
     finder = finders.new_dynamic({
       fn = visible_rows,
       entry_maker = function(row)
-        return {
-          value   = row,
-          ordinal = row.tag,
-          display = tag_display(row, width),
-        }
+        local entry = entry_of[row]
+        if not entry then
+          entry = { value = row, ordinal = row.tag, display = tag_display(row, width) }
+          entry_of[row] = entry
+        end
+        return entry
       end,
     }),
 
@@ -312,32 +320,63 @@ local function telescope_select_tag(rows, opts, on_choice)
       end,
     }),
 
-    attach_mappings = function(prompt_bufnr)
-      actions.select_default:replace(function()
+    attach_mappings = function(prompt_bufnr, map)
+      local going_back = false
+
+      if opts.multi then
+        local sel_next = actions.toggle_selection + actions.move_selection_next
+        local sel_prev = actions.toggle_selection + actions.move_selection_previous
+        map({ 'i', 'n' }, '<Tab>',   sel_next)
+        map({ 'i', 'n' }, '<S-Tab>', sel_prev)
+      end
+
+      if opts.on_back then
+        map({ 'i', 'n' }, '<C-b>', function()
+          going_back = true
+          actions.close(prompt_bufnr)
+          vim.schedule(opts.on_back)
+        end)
+      end
+
+      --- What <CR> acts on: the tag under the cursor, or with `multi` the
+      --- marked tags (the one under the cursor when none is marked).
+      ---@return string|string[]|nil
+      local function chosen()
         local sel = action_state.get_selected_entry()
+        if not opts.multi then return sel and sel.value.tag end
+        local marked = action_state.get_current_picker(prompt_bufnr):get_multi_selection()
+        if #marked == 0 then marked = { sel } end
+        if #marked == 0 then return nil end
+        return vim.tbl_map(function(entry) return entry.value.tag end, marked)
+      end
+
+      actions.select_default:replace(function()
+        local choice = chosen()
         if not opts.keep_open then
           actions.close(prompt_bufnr)
-          if sel then vim.schedule(function() on_choice(sel.value.tag) end) end
+          if choice then vim.schedule(function() on_choice(choice) end) end
           return
         end
 
         -- Kept open: apply now (synchronously, so the re-rank sees the write),
         -- then re-rank, clear the prompt and stay for the next tag. Nothing
         -- left to offer (and nothing to create) ends the panel by itself.
-        if not sel then return end
-        on_choice(sel.value.tag)
+        -- A choice that answers false changed nothing: marks and prompt stay.
+        if not choice or on_choice(choice) == false then return end
         local fresh = opts.refresh and opts.refresh() or rows
         if #fresh == 0 and not opts.allow_new then
           actions.close(prompt_bufnr)
           return
         end
-        rows, width = fresh, tag_width(fresh)
+        rows, width, entry_of = fresh, tag_width(fresh), {}
         local current = action_state.get_current_picker(prompt_bufnr)
         pcall(function() current.prompt_border:change_title(tag_title(opts, #rows)) end)
         current:refresh(current.finder, { reset_prompt = true })
       end)
       if opts.keep_open and opts.on_close then
-        actions.close:enhance({ post = function() vim.schedule(opts.on_close) end })
+        actions.close:enhance({ post = function()
+          if not going_back then vim.schedule(opts.on_close) end
+        end })
       end
       return true
     end,
@@ -627,12 +666,19 @@ end
 --- `opts.on_close` runs once when it ends. `on_choice` runs while the panel
 --- still has focus, so it must act on its target without moving to it
 --- (`nvim_win_call` / `nvim_buf_call`). Without Telescope the fallback list
---- re-opens after each pick and ends on cancel.
+--- re-opens after each pick and ends on cancel. An `on_choice` that returns
+--- false (a declined confirmation) leaves the panel exactly as it was.
+---
+--- With `opts.multi`, <Tab> marks several tags and `on_choice` receives a list:
+--- the marks, or the tag under the cursor when nothing is marked. The fallback
+--- hands over a list of one. `opts.on_back` adds <C-b> (Telescope only), which
+--- closes the panel and runs it instead of `on_close`.
 ---@param rows      table[]  { { tag, count, paths, note? }, … }
 ---@param opts      table    { title = string, allow_new? = boolean,
----                            keep_open? = boolean, refresh? = fun(): table[],
----                            on_close? = fun() }
----@param on_choice function(tag: string)
+---                            keep_open? = boolean, multi? = boolean,
+---                            refresh? = fun(): table[],
+---                            on_close? = fun(), on_back? = fun() }
+---@param on_choice function(tag: string|string[]): boolean|nil
 function M.select_tag(rows, opts, on_choice)
   opts = opts or {}
   opts.title = opts.title or 'Tags'
@@ -666,7 +712,7 @@ function M.select_tag(rows, opts, on_choice)
       local tag = text and text:match('^%s*(.-)%s*$'):lower()
       vim.schedule(function()
         if tag and tag ~= '' then
-          on_choice(tag)
+          on_choice(opts.multi and { tag } or tag)
           after_pick()
         elseif #rows > 0 then
           after_pick()                         -- cancelled: back to the list
@@ -704,7 +750,7 @@ function M.select_tag(rows, opts, on_choice)
         vim.schedule(ask_new)
       else
         vim.schedule(function()
-          on_choice(item.tag)
+          on_choice(opts.multi and { item.tag } or item.tag)
           after_pick()
         end)
       end
